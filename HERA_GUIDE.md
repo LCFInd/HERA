@@ -48,9 +48,12 @@ yet. SLOT (`P_E7`) picks a factory sound (H1..H12) or the track's own patch (OWN
 
 ## 4. The pages and buttons
 
-The screens are drawn as the 106's panel: black, white printing; every variable control a **fader** (its 0..10 scale, a black cap
-with a white line) except VOLUME and PORTA, the two knobs; every switch a **button with its red LED**, the caps the 106's
-colours (cream, blue, orange). `duo_app.c`: `da_fader`, `da_jknob`, `da_jbtn` (the colours `DA_JCREAM`, `DA_JBLUE`,
+The screens are drawn as the 106's panel, in the splash's colours: black, white printing; each section's name in white on a red
+bar (`da_jbar`, `DA_JRED`), a white line down its sides and a red rule under it (`da_dbox`), the button groups each with their
+own bar (RANGE, WAVEFORM, PWM; VCA MODE, CHORUS); the page's tab red over a blue strip (`DA_JSKY`, also the cursor); every
+variable control a **fader** (its 0..10 scale, a grey slot, a white cap) except VOLUME and PORTA, the two knobs; every switch a
+**button with its red LED**, the caps the 106's colours (cream, blue, orange); the sound's number in the red of the 106's LED
+display; the pop-ups' titles on the red bar too. `duo_app.c`: `da_fader`, `da_jknob`, `da_jbtn` (the colours `DA_JCREAM`, `DA_JBLUE`,
 `DA_JORANGE`, `DA_LED_ON`). A page's faders come first in its table (`ui_panel.c`): KNOB 1..4 move the first four; SELECT
 reaches every fader and button, ALGORITHM moves it (a button: right presses it, left releases one that may be off, CHORUS).
 

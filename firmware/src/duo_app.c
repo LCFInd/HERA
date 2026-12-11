@@ -34,7 +34,9 @@
 #define DA_JORANGE DA_RGB(0xEC, 0x76, 0x22)
 #define DA_LED_ON DA_RGB(0xFF, 0x30, 0x1C)
 #define DA_LED_OFF DA_RGB(0x4A, 0x14, 0x10)
-#define DA_SLOT DA_RGB(0x3A, 0x3A, 0x38)                  /* a fader's slot */
+#define DA_SLOT DA_RGB(0x8C, 0x8C, 0x88)                  /* a fader's slot: grey, as the splash's */
+#define DA_JRED DA_RGB(0xBC, 0x00, 0x00)                  /* the panel's red: the sections' name bars, the rules (the splash's) */
+#define DA_JSKY DA_RGB(0x1C, 0x8C, 0xE2)                  /* .. and its blue: the cursor, the strip under the tabs */
 #define DA_HI DA_RGB(0x2C, 0x2C, 0x2C)                    /* a pop-up's highlighted line */
 #define DA_NP (PNL_FXPG + 1u)                             /* the pages: seven, a tab each */
 /* the pages by what they are (HERA: the 106's sections, left to right) */
@@ -133,23 +135,21 @@ static void da_val(char *s, int32_t ratio, const pnlf_t *f)
 
 /* DUO: a section as the Pro-One's panel draws it: a white line with rounded corners, its name in a gap of the top line */
 #define DA_SILK DA_RGB(0xEE, 0xEE, 0xEA)
+/* HERA: a section as the 106's panel prints it (and the splash): its name in white on a red bar over it, a white line down
+ * each side, a red rule under it. x, y: the bar's top left; h: down to the rule */
+static void da_jbar(int32_t x0, int32_t x1, int32_t y, const char *title)
+{
+    cv_rect(x0, y, x1 - x0, 12, DA_JRED);
+    if (title && *title)
+        cv_text_on((x0 + x1) / 2 - text_w(&AF_X, title) / 2, y + 6 - AF_X_CAP_Y - AF_X_CAP_H / 2, &AF_X, title, DA_OR, DA_JRED);
+}
 static void da_dbox(int32_t x, int32_t y, int32_t w, int32_t h, const char *title)
 {
-    cv_rect(x + 3, y, w - 6, 1, DA_SILK);
-    cv_rect(x + 3, y + h - 1, w - 6, 1, DA_SILK);
-    cv_rect(x, y + 3, 1, h - 6, DA_SILK);
-    cv_rect(x + w - 1, y + 3, 1, h - 6, DA_SILK);
-    cv_pset(x + 1, y + 2, DA_SILK); cv_pset(x + 2, y + 1, DA_SILK);                  /* the corners */
-    cv_pset(x + w - 2, y + 2, DA_SILK); cv_pset(x + w - 3, y + 1, DA_SILK);
-    cv_pset(x + 1, y + h - 3, DA_SILK); cv_pset(x + 2, y + h - 2, DA_SILK);
-    cv_pset(x + w - 2, y + h - 3, DA_SILK); cv_pset(x + w - 3, y + h - 2, DA_SILK);
-    if (title && *title) {
-        int32_t tw = text_w(&AF_X, title), cx = x + w / 2;
-        cv_rect(cx - tw / 2 - 4, y, tw + 8, 1, da_bg(y));
-        cv_text_on(cx - tw / 2, y - AF_X_CAP_Y - AF_X_CAP_H / 2, &AF_X, title, DA_SILK, da_bg(y));
-    }
+    da_jbar(x, x + w, y, title);
+    cv_rect(x, y + 12, 1, h - 12, DA_SILK);
+    cv_rect(x + w - 1, y + 12, 1, h - 12, DA_SILK);
+    cv_rect(x, y + h, w, 2, DA_JRED);
 }
-/* DUO: a label, the cursor's turns it over (white, the text black) as a highlighted silkscreen word */
 static void da_dlabel(int32_t cx, int32_t ytop, const char *s, int hot)
 {
     if (hot) {
@@ -418,8 +418,8 @@ static void da_graph(uint32_t pg)
             int32_t w, tx;
             da_cut_text(cb, fo);
             w = text_w(&AF_X, cb);
-            tx = clamp(xs - w / 2, 18, 222 - w);
-            da_ltext(tx, DA_GT - 12, &AF_X, cb, DA_OR);
+            tx = clamp(xs - w / 2, 18, 174 - w);           /* (HERA: inside the graph's top, clear of ENV + / -) */
+            da_ltext(tx, DA_GT + 4, &AF_X, cb, DA_OR);
         }
         for (i = 0; i <= 206; i += 2) {
             int32_t c = (((24 * 16 + i * (112 * 16) / 206) - fo) * 256 / 24) + 48 * 256, ix, fr, a, b, db, y;
@@ -592,7 +592,8 @@ static void da_eq_dialog(void)
     da_eq_resp();
     cv_rect(12, 42, 216, 164, DA_OR);
     cv_rect(14, 44, 212, 160, DA_DLG);
-    da_ctext(120, 48, &AF_S, "EQ (THE WHOLE MIX)", DA_CR);
+    cv_rect(14, 44, 212, 16, DA_JRED);
+    cv_text_on(120 - text_w(&AF_S, "EQ (THE WHOLE MIX)") / 2, 46, &AF_S, "EQ (THE WHOLE MIX)", DA_OR, DA_JRED);
     cv_rect(20, 92, 200, 1, DA_RULE);                     /* 0 dB; the graph: 20 Hz .. 20 kHz, +-18 dB in 64 px */
     for (k = 0; k < 4u; k++)                              /* 100 Hz, 1 kHz, 10 kHz */
         if (k)
@@ -634,7 +635,8 @@ static void da_mx_dialog(void)
     uint32_t k;
     cv_rect(12, 42, 216, 164, DA_OR);
     cv_rect(14, 44, 212, 160, DA_DLG);
-    da_ctext(120, 48, &AF_S, "MIXER", DA_CR);
+    cv_rect(14, 44, 212, 16, DA_JRED);
+    cv_text_on(120 - text_w(&AF_S, "MIXER") / 2, 46, &AF_S, "MIXER", DA_OR, DA_JRED);
     for (k = 0; k < NTRK; k++) {
         const track_t *t = &trk[k];
         int32_t x = 22 + (int32_t)k * 50, lv = t->p[P_LEVEL] & 127, h = lv * 56 / 127, pan = clamp(t->p[P_PAN], -64, 63);
@@ -692,8 +694,8 @@ static void da_fx_dialog(void)
     const uint16_t bgd = DA_DLG;
     cv_rect(12, 42, 216, 164, DA_OR);
     cv_rect(14, 44, 212, 160, bgd);
-    da_ctext(120, 50, &AF_S, pnl_pdef(pg)->name, DA_CR);
-    cv_rect(20, 66, 200, 1, DA_RULE);
+    cv_rect(14, 44, 212, 20, DA_JRED);                     /* (HERA: its name on the panel's red bar) */
+    cv_text_on(120 - text_w(&AF_S, pnl_pdef(pg)->name) / 2, 48, &AF_S, pnl_pdef(pg)->name, DA_OR, DA_JRED);
     for (i = 0; i < 4u; i++)
         da_pop_knob(pg, i, 39 + (int32_t)i * 54, 112, pnl_cur[pg] == i);
     if (da_fx_n() == 5u) {                              /* GATED: what opens the gate (fx.c rev_gate), SELECT then ALGO */
@@ -808,7 +810,8 @@ static void da_dialog(void)
     cv_rect(16, 62, 208, 112, DA_OR);
     cv_rect(18, 64, 204, 108, bgd);
     up_slot_label(l, k);
-    da_ctext(120, 72, &AF_S, "SAVE PRESET", DA_CR);
+    cv_rect(18, 64, 204, 18, DA_JRED);
+    cv_text_on(120 - text_w(&AF_S, "SAVE PRESET") / 2, 66, &AF_S, "SAVE PRESET", DA_OR, DA_JRED);
     str_cpy(hdr, l, 4);
     da_ltext(28, 92, &AF_M, hdr, DA_OR);
     da_ltext(28 + text_w(&AF_M, hdr) + 8, 95, &AF_X, used ? "OVERWRITE" : "EMPTY", used ? DA_RED : DA_MU);
@@ -1039,12 +1042,13 @@ static void da_ar_turn(uint32_t row, int32_t s)
         da_cfg_save();
     }
 }
-/* a pop-up's frame: the white border, the title (the same size for every pop-up) */
+/* a pop-up's frame: the white border, the title (the same size for every pop-up) on the panel's red bar (HERA) */
 static void da_frame(const char *title)
 {
     cv_rect(10, 24, 220, 186, DA_OR);
     cv_rect(12, 26, 216, 182, DA_DLG);
-    da_ctext(120, 36, &AF_M, title, DA_CR);
+    cv_rect(12, 26, 216, 22, DA_JRED);
+    cv_text_on(120 - text_w(&AF_M, title) / 2, 29, &AF_M, title, DA_OR, DA_JRED);
 }
 /* a line of a pop-up: the label on the left, the value on the right, the highlight under the chosen one */
 static void da_line(int32_t y, const char *lb, const char *val, int hot)
@@ -1619,7 +1623,8 @@ static void da_tracks_draw(void)
     uint32_t k, p;
     cv_rect(10, 36, 220, 162, DA_OR);
     cv_rect(12, 38, 216, 158, DA_DLG);
-    da_ctext(120, 42, &AF_S, "TRACKS", DA_OR);
+    cv_rect(12, 38, 216, 16, DA_JRED);
+    cv_text_on(120 - text_w(&AF_S, "TRACKS") / 2, 40, &AF_S, "TRACKS", DA_OR, DA_JRED);
     da_ctext(154, 58, &AF_X, "PATTERN", DA_MU);
     da_ctext(196, 58, &AF_X, "M", DA_MU);
     da_ctext(211, 58, &AF_X, "S", DA_MU);
@@ -2253,7 +2258,7 @@ static void da_pp_draw(void)
         f = &AF_M;
     cv_rect(12, 70, 216, 100, DA_OR);
     cv_rect(14, 72, 212, 96, DA_DLG);
-    da_ctext(120, 84, &AF_L, num, DA_OR);
+    da_ctext(120, 84, &AF_L, num, DA_LED_ON);              /* (the 106's red LED display) */
     da_ctext(120, 126, f, nm, DA_CR);
 }
 static uint32_t da_track_preset(void)
@@ -2338,19 +2343,11 @@ static void da_dsw(uint32_t pg, uint32_t i, int32_t cx, int32_t y, int hot, int3
     da_ctext(cx, y + 22, &AF_X, on ? "ON" : "OFF", on ? DA_SILK : DA_MU);
 }
 /* (v0.6.0) a sub-section of the page's box: a grey rule across it at y, its name in a gap (the panel's lines between groups) */
-static void da_srule(int32_t y, const char *title)
-{
-    int32_t tw = title && *title ? text_w(&AF_X, title) : 0;
-    cv_rect(14, y, 212, 1, DA_RULE);
-    if (tw) {
-        cv_rect(120 - tw / 2 - 4, y, tw + 8, 1, da_bg(y));
-        cv_text_on(120 - tw / 2, y - AF_X_CAP_Y - AF_X_CAP_H / 2, &AF_X, title, DA_MU, da_bg(y));
-    }
-}
+static void da_srule(int32_t y, const char *title) { da_jbar(14, 226, y - 5, title); }   /* (a sub-section: its red bar) */
 
 /* HERA: a fader as the 106's: its name above, a slot with the 0..10 scale at its left (a step a position for a stepped one: the
  * HPF's four), the black cap with its white line, the value under it; the cursor a red frame round it */
-#define DA_FY0 48                                         /* the slot's top and bottom */
+#define DA_FY0 52                                         /* the slot's top and bottom */
 #define DA_FY1 85
 static void da_fader(uint32_t pg, uint32_t i, int32_t cx, int hot)
 {
@@ -2365,16 +2362,17 @@ static void da_fader(uint32_t pg, uint32_t i, int32_t cx, int hot)
     for (k = 0; k < n; k++) {                              /* the scale: 0, 5, 10 long */
         int major = f->kind == FK_NAME || k % 5 == 0;
         y = DA_FY1 - (DA_FY1 - DA_FY0) * k / (n - 1);
-        cv_rect(cx - (major ? 12 : 10), y, major ? 6 : 4, 1, major ? DA_SILK : DA_MU);
+        cv_rect(cx - (major ? 13 : 11), y, major ? 5 : 3, 1, major ? DA_MU : DA_RGB(0x50, 0x50, 0x4E));
     }
-    cv_rect(cx - 1, DA_FY0 - 2, 3, DA_FY1 - DA_FY0 + 5, DA_SLOT);   /* the slot */
+    cv_rect(cx - 1, DA_FY0 - 2, 2, DA_FY1 - DA_FY0 + 5, DA_SLOT);   /* the slot */
     y = DA_FY1 - (DA_FY1 - DA_FY0) * ratio / 1000;
-    if (hot)
-        cv_frame(cx - 10, y - 7, 21, 15, DA_RED);
-    cv_rect(cx - 7, y - 4, 15, 9, DA_RGB(0x22, 0x22, 0x20));   /* the cap: black, lit at its top edge, its white line */
-    cv_rect(cx - 7, y - 4, 15, 1, DA_RGB(0x5A, 0x5A, 0x56));
-    cv_rect(cx - 6, y, 13, 1, DA_SILK);
-    da_dlabel(cx, 35, f->lb, hot);
+    if (hot) {
+        cv_frame(cx - 10, y - 6, 21, 13, DA_JSKY);
+        cv_frame(cx - 11, y - 7, 23, 15, DA_JSKY);
+    }
+    cv_rect(cx - 7, y - 3, 15, 7, DA_RGB(0xEE, 0xEE, 0xEA));   /* the cap: white, as the splash's, its lower edge shaded */
+    cv_rect(cx - 7, y + 3, 15, 1, DA_RGB(0x9C, 0x9C, 0x98));
+    da_dlabel(cx, 39, f->lb, hot);
     if (f->kind == FK_NAME)
         str_cpy(val, pnl_nname(f, pnl_byte(f->a)), 16);
     else if (!(f->kind == FK_BYTE && (f->a == HR_PWM || f->a == HR_TUNE)))
@@ -2384,8 +2382,8 @@ static void da_fader(uint32_t pg, uint32_t i, int32_t cx, int hot)
 /* VOLUME and PORTA: the 106's two knobs, their name above as a fader's */
 static void da_jknob(uint32_t pg, uint32_t i, int32_t cx, int hot)
 {
-    da_dknob(pg, i, cx, 66, 12, hot, -1, 92);
-    da_dlabel(cx, 35, pnl_field(pg, i)->lb, hot);
+    da_dknob(pg, i, cx, 69, 12, hot, -1, 92);
+    da_dlabel(cx, 39, pnl_field(pg, i)->lb, hot);
 }
 /* a button as the 106's: its red LED over a cap (cream, blue or orange), its name under it (or, with a short name, on the cap);
  * the cursor a red frame. Lit while its control is on (pnl_sw_on) */
@@ -2396,8 +2394,10 @@ static void da_jbtn(uint32_t pg, uint32_t i, int32_t cx, int32_t y, uint16_t cap
     int32_t r;
     for (r = -2; r <= 2; r++)                              /* the LED: a small round lamp */
         cv_rect(cx - (r == -2 || r == 2 ? 1 : 2), y + r, r == -2 || r == 2 ? 3 : 5, 1, on ? DA_LED_ON : DA_LED_OFF);
-    if (hot)
-        cv_frame(cx - 13, y + 5, 27, 16, DA_RED);
+    if (hot) {
+        cv_frame(cx - 13, y + 5, 27, 16, DA_JSKY);
+        cv_frame(cx - 14, y + 4, 29, 18, DA_JSKY);
+    }
     cv_rect(cx - 10, y + 8, 21, 10, cap);
     cv_rect(cx - 10, y + 17, 21, 1, da_mix(cap, DA_PANEL, 110));   /* (its lower edge, shaded) */
     da_ctext(cx, y + 24, &AF_X, name ? name : f->lb, hot ? DA_OR : DA_CR);
@@ -2425,9 +2425,16 @@ static void da_nsw(uint32_t pg, uint32_t i, int32_t cx, int32_t y, int hot)
 static void da_duo_lower(uint32_t pg, uint32_t cur)
 {
     uint32_t i, k = da_kind(pg);
-    static const char *const T[7] = {"ASSIGN", "DELAY", "RANGE  WAVEFORM  PWM", "VCA  CHORUS", "RESPONSE", "CONTOUR", ""};
-    if (k != DAK_FX)
-        da_srule(108, T[k]);
+    static const char *const T[7] = {"ASSIGN", "DELAY", "", "", "RESPONSE", "CONTOUR", ""};
+    if (k == DAK_DCO) {                                      /* the 106's groups of buttons, each its own bar */
+        da_jbar(12, 92, 106, "RANGE");
+        da_jbar(96, 166, 106, "WAVEFORM");
+        da_jbar(170, 230, 106, "PWM");
+    } else if (k == DAK_HPF) {
+        da_jbar(14, 119, 106, "VCA MODE");
+        da_jbar(121, 226, 106, "CHORUS");
+    } else if (k != DAK_FX)
+        da_srule(111, T[k]);
     switch (k) {
     case DAK_CTRL:                                           /* VOICES: MONO / POLY (six) / UNISON */
         for (i = 0; i < 3u; i++)
@@ -2466,12 +2473,11 @@ static void da_duo_lower(uint32_t pg, uint32_t cur)
     }
     case DAK_HPF: {                                          /* VCA ENV GATE | CHORUS I II */
         static const char *const N[4] = {"ENV", "GATE", "I", "II"};
-        static const int16_t X[4] = {40, 72, 152, 184};
+        static const int16_t X[4] = {48, 84, 156, 192};
         static const char *const H[4] = {"HPF 0: BASS BOOST", "HPF 1: FLAT", "HPF 2: LOW CUT", "HPF 3: MORE CUT"};
         for (i = 0; i < 4u; i++)
             da_jbtn(pg, 2u + i, X[i], 126, i < 2u ? DA_JCREAM : DA_JORANGE, N[i], cur == 2u + i);
-        da_ctext(56, 166, &AF_X, "VCA", DA_CR);
-        da_ctext(168, 166, &AF_X, pnl_byte(HR_CHO) ? "CHORUS" : "CHORUS OFF", DA_CR);
+        da_ctext(174, 166, &AF_X, pnl_byte(HR_CHO) ? "" : "OFF", DA_MU);
         da_ltext(18, 184, &AF_X, H[pnl_byte(HR_HPF) & 3u], cur == 0u ? DA_OR : DA_MU);
         da_ltext(18, 198, &AF_X, "VOICES > VCA > HPF > CHORUS", DA_MU);
         break;
@@ -2489,7 +2495,7 @@ static void da_duo_lower(uint32_t pg, uint32_t cur)
             for (r = -1; r <= 1; r++)                        /* the LED at the cap's left */
                 cv_rect(x - 6, y + 5 + r, 3, 1, on ? DA_LED_ON : DA_LED_OFF);
             if (hot)
-                cv_frame(x - 9, y - 1, 21, 14, DA_RED);
+                cv_frame(x - 9, y - 1, 21, 14, DA_JSKY);
             cv_rect(x - 1, y + 1, 11, 10, DA_JCREAM);
             da_ctext(x + 4, y + 2, &AF_X, i ? "-" : "+", DA_PANEL);
         }
@@ -2515,14 +2521,21 @@ static void da_scene(void)
         for (i = 0; i < 7u; i++) {
             int on = i == pg % 7u;
             int32_t w = tw[i] + extra / 7 + (i < (uint32_t)(extra % 7) ? 1 : 0);
-            uint16_t bgc = on ? DA_OR : DA_RGB(0x1E, 0x1E, 0x1E);
-            cv_rect(tx, 3, w - 1, 15, bgc);
-            cv_text_on(tx + (w - 1) / 2 - text_w(&AF_X, D[i]) / 2, 10 - AF_X_CAP_Y - AF_X_CAP_H / 2 + 1, &AF_X, D[i],
-                       on ? DA_RGB(0x10, 0x10, 0x10) : DA_MU, bgc);
+            uint16_t bgc = on ? DA_JRED : DA_RGB(0x1E, 0x1E, 0x1E);   /* (HERA: the page's tab red, as a section's bar) */
+            cv_rect(tx, 2, w - 1, 14, bgc);
+            cv_text_on(tx + (w - 1) / 2 - text_w(&AF_X, D[i]) / 2, 9 - AF_X_CAP_Y - AF_X_CAP_H / 2, &AF_X, D[i],
+                       on ? DA_OR : DA_MU, bgc);
             tx += w;
         }
+        cv_rect(8, 17, 224, 2, DA_JSKY);                     /* the blue strip under the tabs (the splash's under the name) */
     }
-    da_dbox(8, 26, 224, 184, pnl_pdef(pg)->name);           /* the page's section: one ruled box, its name in the top rule */
+    if (da_kind(pg) == DAK_HPF) {                            /* two sections side by side, as on the 106: HPF | VCA */
+        da_dbox(8, 23, 224, 187, 0);
+        da_jbar(8, 119, 23, "HPF");
+        da_jbar(121, 232, 23, "VCA");
+        cv_rect(120, 35, 1, 66, DA_SILK);
+    } else
+        da_dbox(8, 23, 224, 187, pnl_pdef(pg)->name);       /* the page's section: its name on the red bar */
     {   /* the faders (VOLUME and PORTA: knobs), spread over the box */
         uint32_t nf = pnl_nfad(pg);
         for (i = 0; i < nf; i++) {
@@ -2550,8 +2563,9 @@ static void da_scene(void)
                 y = 218;
             }
             w = text_w(f, b);
-            da_ltext(35, y, f, b, DA_OR);
-            da_ltext(35 + w + 6, y, f, nm, DA_CR);
+            cv_rect(33, 213, w + 5, 24, DA_RGB(0x24, 0x04, 0x02));   /* (HERA: the number in the 106's red LED display) */
+            da_ltext(35, y, f, b, DA_LED_ON);
+            da_ltext(35 + w + 9, y, f, nm, DA_CR);
         }
         da_battery(226, 227);
     }
