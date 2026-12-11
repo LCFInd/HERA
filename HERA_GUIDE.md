@@ -84,3 +84,16 @@ gcc -O1 -w -Ibuild/gen -Ifirmware/src -Itests -o build/host/hera_screens tests/h
 ```
 
 The firmware image needs the JieLi toolchain ([`BUILDING.md`](BUILDING.md)); the browser emulator needs wasi-sdk.
+
+## 6. The demo
+
+`extras/demo/HERA_EBM_demo.mp3`: 36 bars of EBM at 124 BPM played by the firmware itself on the host, through its own mixer and
+effects (`tests/hera_demo.c`: a galloping bass, off-beat stabs with chorus II and a dotted-eighth delay, a PWM pad with chorus I
+in the hall, the DRUM engine's TIGHT KIT). To make it again:
+
+```
+gcc -O2 -Ibuild/gen -Ifirmware/src -Itests -o build/host/hera_demo tests/hera_demo.c -lm
+build/host/hera_demo demo.wav            # SOLO=n: track n alone
+ffmpeg -i demo.wav -b:a 256k extras/demo/HERA_EBM_demo.mp3
+```
+
