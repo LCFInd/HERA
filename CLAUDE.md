@@ -28,7 +28,7 @@ export JIELI_TOOLCHAIN=<dir with pi32v2/bin/clang>   AC79_SDK=<AC79 SDK checkout
 python3 -c "import sys; sys.path.insert(0, 'tools'); import build; build.generate()"   # build/gen alone (the host tests' tables)
 sh tests/run_tests.sh > /tmp/tests.log 2>&1 # the whole host suite, 20-30 minutes; run it in the background
 python3 tools/hera_model.py                  # regenerate firmware/src/eng_hera_tables.h (the voice circuit's numbers)
-python3 tools/gen_hera_splash.py             # regenerate assets/hera-splash.png and firmware/src/duo_splash.h
+python3 tools/gen_hera_splash.py             # firmware/src/duo_splash.h from assets/hera-splash.png (the owner's picture)
 WASI_SDK=<wasi-sdk-25.0 dir> sh web/emu/build_wasi.sh                    # docs/emu (the browser emulator)
 python3 extras/build_pages.py docs/emu <pub dir> extras/emulator         # the one-file Chrome page: extras/emulator/HERA.html
 python3 web/make_installer.py build/felucca.fwsc OUT.html X.Y.Z          # the install page
