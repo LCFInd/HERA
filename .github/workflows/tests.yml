@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# HERA: builds the firmware with the JieLi toolchain (as installer.yml) and runs the whole host suite, tests/run_tests.sh,
+# with the steps that need the chip build: the update loader and M-UPGRADE (felucca.fwsc), the render loops' cost on the
+# chip (felucca.dis, tests/target_budget.txt), the installer CLI. The toolchain cannot be downloaded in some sandboxes; here
+# it can. Run by hand from the Actions tab. The run's summary lists the failed sections; the artifact "six-tests" keeps the
+# log and the build (felucca.fwsc, felucca.bin, loader/ota.bin, felucca.dis) to look at elsewhere.
+name: Tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Python packages
+        run: pip install Pillow fonttools
+
+      - name: JieLi toolchain and AC79 SDK
+        run: |
+          tools/get_toolchain.sh
+          for try in 1 2 3; do                       # (gitee.com sometimes drops a clone: try again)
+            rm -rf "$HOME/fw-AC79_AIoT_SDK"
+            git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
+                https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git "$HOME/fw-AC79_AIoT_SDK" && break
+            [ $try -lt 3 ] && sleep 30
+          done
+          [ -f "$HOME/fw-AC79_AIoT_SDK/cpu/wl82/tools/uboot.boot" ] || { echo "::error title=SDK clone failed::gitee.com"; exit 1; }
+
+      - name: Build the firmware
+        run: |
+          set +e
+          ./build.sh > build.log 2>&1
+          status=$?
+          cat build.log
+          if [ $status -ne 0 ]; then
+            # the end of the log as one annotation (readable through the API where the log itself is not)
+            msg=$(tail -n 60 build.log | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=build.sh failed::$msg"
+          fi
+          exit $status
+
+      - name: Run the tests
+        id: tests
+        run: |
+          set +e
+          sh tests/run_tests.sh > tests.log 2>&1
+          status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          {
+            echo "## HERA tests"
+            if [ $status -eq 0 ]; then
+              echo "All passed."
+            else
+              echo "Failed sections:"
+              echo '```'
+              grep '^!!! FAILED' tests.log
+              echo '```'
+            fi
+            echo '```'
+            tail -n 5 tests.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          n=$(grep -c '^== ' tests.log)
+          tl=$(tail -n 12 tests.log | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::notice title=tests: exit $status, $n sections::$tl"
+          if [ $status -ne 0 ]; then
+            msg=$(grep '^!!! FAILED' tests.log | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=tests failed::$msg"
+            # each failed section's last lines, one annotation each (at most 9)
+            grep -n '^!!! FAILED' tests.log | head -n 9 | while IFS=: read -r ln rest; do
+              start=$((ln > 40 ? ln - 40 : 1))
+              m=$(sed -n "${start},${ln}p" tests.log | grep -v ' ok$' | tail -n 25 | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+              echo "::warning title=${rest#* FAILED: }::$m"
+            done
+          fi
+          exit 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: six-tests
+          path: |
+            tests.log
+            build/felucca.fwsc
+            build/felucca.bin
+            build/loader/ota.bin
+            build/felucca.dis
+            build.log
+          if-no-files-found: warn

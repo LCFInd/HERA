@@ -1,0 +1,43 @@
+name: Bug report
+description: Something in DUO doesn't work as it should (one bug per issue)
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One reproducible bug per issue. Ideas and questions are welcome too: say so in the title.
+  - type: input
+    id: version
+    attributes:
+      label: DUO version
+      description: GLO > ABOUT on the FM-1 (bottom right of the splash), or the emulator's footer
+      placeholder: "v0.6.0"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Computer, OS and browser (if the emulator, installer or USB is involved)
+      placeholder: "macOS 15.6, Chrome 140"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: A photo or short video helps.
+    validations:
+      required: true

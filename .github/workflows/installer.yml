@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# HERA: builds the firmware with the JieLi toolchain and publishes the install page (web/make_installer.py: one page with the
+# package inside) and the browser emulator on GitHub Pages. Run by hand from the Actions tab, once the repository's
+# Settings > Pages: Source = GitHub Actions. The package is also kept as the run's artifact.
+name: Installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python packages
+        run: pip install Pillow fonttools
+
+      - name: JieLi toolchain and AC79 SDK
+        run: |
+          tools/get_toolchain.sh
+          git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
+              https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git "$HOME/fw-AC79_AIoT_SDK"
+
+      - name: Build the firmware
+        run: ./build.sh
+
+      - name: Make the installer page
+        run: |
+          VERSION=$(sed -n 's/^#define DUO_VERSION "v\(.*\)".*/\1/p' firmware/src/duo_app.c)
+          mkdir -p _site
+          python3 web/make_installer.py build/felucca.fwsc _site/index.html "$VERSION"
+          cp build/felucca.fwsc "_site/six-$VERSION.fwsc"
+          cp -r docs/emu _site/emu                 # the browser emulator (web/emu/build_wasi.sh builds docs/emu)
+          echo "HERA v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: six-firmware
+          path: build/felucca.fwsc
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

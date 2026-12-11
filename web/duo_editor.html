@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only
+     DUO Editor: the FM-1 running DUO, over its USB cable (Web MIDI with SysEx: Chrome or Edge). web/duo_editor.js does the work. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DUO Editor</title>
+<meta name="description" content="Edit DUO's sounds and sequences on an M-VAVE FM-1 over USB, save them as files and open them again.">
+<style>
+:root { color-scheme: dark; }
+html, body { background: #0a0a0a; }
+body { margin: 0; color: #eeeeea; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 1200px; margin: 0 auto; padding: 18px 16px 32px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 0 0 10px; }
+h1 { margin: 0; font-size: 22px; letter-spacing: .14em; }
+header small { color: #8d8d88; }
+.how { color: #b5b5b0; max-width: 60em; margin: 0 0 14px; }
+.how b { color: #fff; }
+.warn { background: #3a1a17; border: 1px solid #7a2d26; border-radius: 8px; padding: 10px 14px; margin: 0 0 14px; }
+.warn[hidden] { display: none; }
+footer { margin-top: 18px; color: #8d8d88; font-size: 12px; text-align: center; }
+footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+<header><h1>DUO EDITOR</h1><small>@VERSION@ · for DUO on the M-VAVE FM-1 · test build, not yet tried on an FM-1</small></header>
+<p class="warn" id="nomidi" hidden>This browser cannot talk to MIDI devices. Open this page in <b>Chrome</b> or <b>Edge</b> on a computer (or Chrome on Android).</p>
+<p class="how">Plug the FM-1 (running DUO v0.7.0 or later) into this computer with its USB cable, press <b>Connect</b> and allow
+the browser's MIDI request. Every knob and switch here follows the device and the other way round. <b>Save sound…</b> and
+<b>Save sequence…</b> write files to this computer; <b>Open…</b> sends one back. <b>Store in device…</b> keeps the sound
+in one of the FM-1's own slots. Knobs: drag up or down, scroll, or use the arrow keys; double-click for the default.</p>
+<div id="editor"></div>
+<footer>DUO by LCFInd, built on FMini-1 by Guilherme Ruppert and Felucca by Leo Kuroshita, Hügelton Instruments ·
+<a href="https://www.gnu.org/licenses/gpl-3.0.html">GPL-3.0</a> · <a href="https://github.com/LCFInd/DUO">Source</a><br>
+M-VAVE and FM-1 are trademarks of their respective owners; Pro-One is a trademark of Sequential. DUO is not affiliated with or endorsed by them.</footer>
+</main>
+<script src="duo_editor.js"></script>
+<script>
+(function () {
+  const E = window.DuoEditor;
+  if (!navigator.requestMIDIAccess) document.getElementById("nomidi").hidden = false;
+  // more than one MIDI device and none of them looks like the FM-1: ask which
+  const pick = async (outs) => {
+    const known = outs.find((o) => /fm-?1|m-?vave|duo|felucca/i.test(o.name));
+    if (known || outs.length === 1) return known || outs[0];
+    const ans = prompt("Which one is the FM-1?\n" + outs.map((o, i) => `${i + 1}: ${o.name}`).join("\n"), "1");
+    return ans == null ? null : outs[(+ans | 0) - 1] || null;
+  };
+  E.mount(document.getElementById("editor"), {
+    connectLabel: "Connect",
+    idle: "Not connected.",
+    connect: async () => { const t = await E.midiTransport(pick); return t && new E.Client(t); },
+  });
+})();
+</script>
+</body>
+</html>

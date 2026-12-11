@@ -1,0 +1,642 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * HERA (firmware/src/eng_hera.c) on the host through hostsim.c, against tools/hera_model.py's numbers.
+ *   build/host/hera_test [WAVDIR]
+ * 1. every factory patch plays a phrase of chords: audible, bounded, every voice free after its release; WAVDIR a render each.
+ * 2. the DCO: pitch, RANGE (16' 8' 4'), the sub an octave down, the pulse's width (MANUAL 50 % .. 2 %, LFO moving it),
+ *    the saw band-limited (little energy off the harmonic grid at a high note).
+ * 3. the VCF: the response on noise against the model (-12 dB at the cutoff, 24 dB an octave above), FREQ's law, KYBD
+ *    tracking 1:1, self-oscillation at RESONANCE 127 on the cutoff's pitch, none at 90.
+ * 4. the envelope: the attack's and the release's times at 0 / 64 / 127 against the model; GATE mode.
+ * 5. six voices at once (a seventh steals), the LFO DELAY's fade.
+ * 6. the HPF's four positions and the chorus (I and II: stereo, their LFO rates).
+ * 7. stress: random patches, keys and bends stay bounded and end silent (run it under ASan / UBSan too). */
+#define HERA_SPREAD 0
+#define main hostsim_main
+#include "hostsim.c"
+#undef main
+#include <ctype.h>
+
+static int bad;
+static void check(const char *what, int ok)
+{
+    printf("hera: %-100s %s\n", what, ok ? "ok" : "FAIL");
+    bad += !ok;
+}
+
+static void reset_all(void)
+{
+    memset(trk, 0, sizeof trk);
+    memset(eng_mem, 0, sizeof eng_mem);
+    memset(duo_eff, 0, sizeof duo_eff);
+    memset(hera_sm, 0, sizeof hera_sm);
+    memset(hera_cho, 0, sizeof hera_cho);
+    memset(hera_cho_buf, 0, sizeof hera_cho_buf);
+    hera_sm_ok = 0;
+    host_tracks_init();
+}
+
+static void quiet_fx(track_t *t)
+{
+    t->p[P_CHOR] = t->p[P_DLY] = t->p[P_REV] = t->p[P_DIST] = 0;
+}
+
+static void render(double *y, uint32_t n)
+{
+    static int32_t b[CTL];
+    uint32_t i, k;
+    for (i = 0; i < n; i += CTL) {
+        memset(b, 0, sizeof b);
+        track_render(&trk[0], b, CTL);
+#if FELUCCA_CPU2
+        track_lfo_end(&trk[0]);
+#endif
+        for (k = 0; k < CTL && i + k < n; k++)
+            y[i + k] = b[k];
+    }
+}
+/* the track's stereo after hera_post (HPF, chorus): l, r */
+static void render_post(double *l, double *r, uint32_t n)
+{
+    static int32_t b[CTL], sd[CTL];
+    uint32_t i, k;
+    for (i = 0; i < n; i += CTL) {
+        int st;
+        memset(b, 0, sizeof b);
+        track_render(&trk[0], b, CTL);
+#if FELUCCA_CPU2
+        track_lfo_end(&trk[0]);
+#endif
+        st = hera_post(&trk[0], b, sd, CTL);
+        for (k = 0; k < CTL && i + k < n; k++) {
+            l[i + k] = b[k] + (st ? sd[k] : 0);
+            r[i + k] = b[k] - (st ? sd[k] : 0);
+        }
+    }
+}
+
+static void wav_write2(const char *path, const double *l, const double *r, uint32_t n)
+{
+    FILE *f = fopen(path, "wb");
+    double pk = 1;
+    uint32_t i;
+    if (!f)
+        return;
+    for (i = 0; i < n; i++)
+        pk = fmax(pk, fmax(fabs(l[i]), fabs(r[i])));
+    wav_hdr(f, n);
+    for (i = 0; i < n; i++)
+        wav_put(f, (int32_t)lrint(l[i] / pk * 29000.0), (int32_t)lrint(r[i] / pk * 29000.0));
+    fclose(f);
+}
+
+/* ---------------------------------------------------------------- spectrum --- */
+#define NF 16384
+static double ps[NF / 2];
+static void spectrum(const double *y, uint32_t n)
+{
+    static double re[NF], im[NF];
+    uint32_t i, j, len, a, k;
+    for (k = 0; k < NF / 2; k++)
+        ps[k] = 0;
+    for (a = 0; a + NF <= n; a += NF / 2) {
+        for (i = 0; i < NF; i++) {
+            double w = 0.35875 - 0.48829 * cos(2 * M_PI * i / NF) + 0.14128 * cos(4 * M_PI * i / NF) - 0.01168 * cos(6 * M_PI * i / NF);
+            re[i] = y[a + i] * w;
+            im[i] = 0;
+        }
+        for (i = 1, j = 0; i < NF; i++) {
+            uint32_t bit = NF >> 1;
+            for (; j & bit; bit >>= 1)
+                j ^= bit;
+            j ^= bit;
+            if (i < j) {
+                double t = re[i]; re[i] = re[j]; re[j] = t;
+                t = im[i]; im[i] = im[j]; im[j] = t;
+            }
+        }
+        for (len = 2; len <= NF; len <<= 1) {
+            double ang = -2 * M_PI / len;
+            for (i = 0; i < NF; i += len)
+                for (j = 0; j < len / 2; j++) {
+                    double wr = cos(ang * j), wi = sin(ang * j);
+                    double xr = re[i + j + len / 2] * wr - im[i + j + len / 2] * wi;
+                    double xi = re[i + j + len / 2] * wi + im[i + j + len / 2] * wr;
+                    re[i + j + len / 2] = re[i + j] - xr;
+                    im[i + j + len / 2] = im[i + j] - xi;
+                    re[i + j] += xr;
+                    im[i + j] += xi;
+                }
+        }
+        for (k = 0; k < NF / 2; k++)
+            ps[k] += re[k] * re[k] + im[k] * im[k];
+    }
+}
+/* the power around f (a third of an octave), dB */
+static double band_db(double f)
+{
+    double bin = (double)FS / NF, e = 0;
+    uint32_t k, a = (uint32_t)(f * 0.891 / bin), b = (uint32_t)(f * 1.122 / bin) + 1;
+    for (k = a; k <= b && k < NF / 2; k++)
+        e += ps[k];
+    return 10 * log10(e + 1e-30);
+}
+static double off_grid_db(double f0, double top)
+{
+    double on = 0, off = 0, bin = (double)FS / NF;
+    uint32_t k;
+    for (k = 2; k < NF / 2 && k * bin < top; k++) {
+        double h = k * bin / f0, dist = fabs(h - floor(h + 0.5)) * f0 / bin;
+        if (dist <= 6)
+            on += ps[k];
+        else
+            off += ps[k];
+    }
+    return 10 * log10(off / (on + off) + 1e-30);
+}
+static double peak_hz(double lo, double hi)
+{
+    double bin = (double)FS / NF, best = 0;
+    uint32_t k, bk = 0;
+    for (k = (uint32_t)(lo / bin); k < NF / 2 && k * bin < hi; k++)
+        if (ps[k] > best) {
+            best = ps[k];
+            bk = k;
+        }
+    if (bk > 0 && bk + 1 < NF / 2) {                     /* (parabolic: between the bins) */
+        double a = log(ps[bk - 1] + 1e-30), b = log(ps[bk] + 1e-30), c = log(ps[bk + 1] + 1e-30);
+        return (bk + 0.5 * (a - c) / (a - 2 * b + c)) * bin;
+    }
+    return bk * bin;
+}
+static double rms_of(const double *y, uint32_t a, uint32_t b)
+{
+    double e = 0, m = 0;
+    uint32_t i;
+    for (i = a; i < b; i++)
+        m += y[i];
+    m /= b - a;
+    for (i = a; i < b; i++)
+        e += (y[i] - m) * (y[i] - m);
+    return sqrt(e / (b - a));
+}
+static double pitch_of(const double *y, uint32_t a, uint32_t b)
+{
+    uint32_t i, nz = 0;
+    double mean = 0, first = 0, last = 0;
+    for (i = a; i < b; i++)
+        mean += y[i];
+    mean /= b - a;
+    for (i = a + 1; i < b; i++) {
+        double p = y[i - 1] - mean, q = y[i] - mean;
+        if (p < 0 && q >= 0) {
+            double pos = (double)i - 1 + (-p) / (q - p);
+            if (!nz++)
+                first = pos;
+            last = pos;
+        }
+    }
+    return nz > 2 ? (double)FS * (nz - 1) / (last - first) : 0;
+}
+static double hz_of(int note) { return 440.0 * pow(2, (note - 69) / 12.0); }
+
+/* track 0 = HERA playing patch pv as its own; base: SAW, 8', the VCF open and flat, ENV held, VCA at 0 dB, no chorus */
+static uint8_t pv[DP_SIZE];
+static void setup_own(uint32_t mode)
+{
+    reset_all();
+    host_preset(&trk[0], ENGI_HERA, 0);
+    trk[0].p[P_E7] = DUO_OWN;
+    trk[0].p[P_VOICE] = (int16_t)mode;
+    quiet_fx(&trk[0]);
+    duo_set_patch(0, pv);
+}
+static void base_patch(void)
+{
+    memset(pv, 0, sizeof pv);
+    pv[HR_FREQ] = 127;
+    pv[HR_VCA] = 106;                                   /* 0 dB */
+    pv[HR_S] = 127;
+    pv[HR_RANGE] = 1;
+    pv[HR_SAW] = 1;
+    pv[HR_HPF] = 1;
+    pv[HR_TUNE] = 64;
+    pv[DP_DTONE] = pv[DP_DOUT] = 64;
+}
+
+#define SEC(x) ((uint32_t)((x) * FS) / CTL * CTL)   /* (whole blocks: a render never drops the rest of one) */
+static double ybuf[SEC(14)], ybr[SEC(14)];
+
+/* the time the level y (its rms over 2 ms windows) takes to first reach `frac` of `ref` from sample a */
+static double t_reach(const double *y, uint32_t a, uint32_t b, double ref, double frac, int down)
+{
+    uint32_t i, w = 100;                                /* (about a period of the 440 Hz the tests play) */
+    for (i = a; i + w < b; i += w / 4) {
+        double r = rms_of(y, i, i + w);
+        if (down ? r <= ref * frac : r >= ref * frac)
+            return (double)(i + w / 2 - a) / FS;
+    }
+    return -1;
+}
+
+int main(int argc, char **argv)
+{
+    const char *dir = argc > 1 ? argv[1] : 0;
+    uint32_t pi, i, q;
+
+    /* 1. the factory patches: four three-note chords and a held one */
+    for (pi = 0; pi < DUO_NFACTORY; pi++) {
+        static const uint8_t CH[4][3] = {{48, 52, 55}, {45, 48, 52}, {41, 45, 48}, {43, 47, 50}};
+        uint32_t n = 0, k, j;
+        double pk = 0, e = 0, tail = 0;
+        char what[160];
+        reset_all();
+        host_preset(&trk[0], ENGI_HERA, pi);
+        trk[0].p[P_VOICE] = DUO_PRESETS[pi].mono ? V_MONO : V_POLY;
+        quiet_fx(&trk[0]);
+        for (k = 0; k < 4; k++) {
+            for (j = 0; j < 3; j++)
+                trk_note_on(&trk[0], CH[k][j] + 12u, 100);
+            render(ybuf + n, SEC(0.9));
+            n += SEC(0.9);
+            for (j = 0; j < 3; j++)
+                trk_note_off(&trk[0], CH[k][j] + 12u);
+            render(ybuf + n, SEC(0.1));
+            n += SEC(0.1);
+        }
+        render(ybuf + n, SEC(8.0));
+        n += SEC(8.0);
+        for (i = 0; i < SEC(4); i++) {
+            pk = fmax(pk, fabs(ybuf[i]));
+            e += ybuf[i] * ybuf[i];
+        }
+        for (i = n - SEC(0.2); i < n; i++)
+            tail = fmax(tail, fabs(ybuf[i]));
+        for (k = 0, j = 0; k < NVOICE; k++)
+            j += trk[0].v[k].active;
+        snprintf(what, sizeof what, "patch %2u %-11s: audible (rms %.0f), bounded (peak %.0f), silent after (tail %.0f, voices %u)",
+                 pi, DUO_PRESETS[pi].name, sqrt(e / SEC(4)), pk, tail, j);
+        check(what, sqrt(e / SEC(4)) > 300 && pk < 4 * 65536.0 && tail < 2 && !j);
+        if (dir) {   /* the stereo render, with the HPF and the chorus */
+            char path[512], nm[32];
+            uint32_t c;
+            reset_all();
+            host_preset(&trk[0], ENGI_HERA, pi);
+            trk[0].p[P_VOICE] = DUO_PRESETS[pi].mono ? V_MONO : V_POLY;
+            for (n = 0, k = 0; k < 4; k++) {
+                for (j = 0; j < 3; j++)
+                    trk_note_on(&trk[0], CH[k][j] + 12u, 100);
+                render_post(ybuf + n, ybr + n, SEC(0.9));
+                n += SEC(0.9);
+                for (j = 0; j < 3; j++)
+                    trk_note_off(&trk[0], CH[k][j] + 12u);
+                render_post(ybuf + n, ybr + n, SEC(0.1));
+                n += SEC(0.1);
+            }
+            render_post(ybuf + n, ybr + n, SEC(3.0));
+            n += SEC(3.0);
+            for (c = 0; DUO_PRESETS[pi].name[c] && c < 31; c++)
+                nm[c] = DUO_PRESETS[pi].name[c] == ' ' ? '_' : (char)tolower((unsigned char)DUO_PRESETS[pi].name[c]);
+            nm[c] = 0;
+            snprintf(path, sizeof path, "%s/hera_%02u_%s.wav", dir, pi + 1, nm);
+            wav_write2(path, ybuf, ybr, n);
+        }
+    }
+
+    /* 2. the DCO */
+    {
+        static const struct { uint8_t note, range; } P[4] = {{69, 1}, {57, 1}, {69, 0}, {69, 2}};
+        for (q = 0; q < 4; q++) {
+            double f, want = hz_of(P[q].note) * (P[q].range == 0 ? 0.5 : P[q].range == 2 ? 2.0 : 1.0);
+            char what[128];
+            base_patch();
+            pv[HR_RANGE] = P[q].range;
+            setup_own(V_MONO);
+            trk_note_on(&trk[0], P[q].note, 100);
+            render(ybuf, SEC(1.2));
+            f = pitch_of(ybuf, SEC(0.2), SEC(1.2));
+            snprintf(what, sizeof what, "DCO: note %u, RANGE %s: %.2f Hz (%.2f; within 1 cent)", P[q].note,
+                     P[q].range == 0 ? "16'" : P[q].range == 1 ? "8'" : "4'", f, want);
+            check(what, fabs(1200 * log2(f / want)) < 1);
+        }
+    }
+    {   /* the sub alone: an octave under the key, a square (no even harmonics) */
+        double f, h2, h3, h1, fs0 = hz_of(57) / 2;
+        char what[128];
+        base_patch();
+        pv[HR_SAW] = 0;
+        pv[HR_SUB] = 127;
+        setup_own(V_MONO);
+        trk_note_on(&trk[0], 57, 100);
+        render(ybuf, SEC(2.5));
+        f = pitch_of(ybuf, SEC(0.2), SEC(2.2));
+        spectrum(ybuf + SEC(0.2), SEC(2.2));
+        h1 = band_db(fs0);
+        h2 = band_db(2 * fs0);
+        h3 = band_db(3 * fs0);
+        snprintf(what, sizeof what, "SUB: %.2f Hz (%.2f), a square: 2nd harmonic %.1f dB, 3rd %.1f dB under the 1st", f, fs0, h1 - h2, h1 - h3);
+        check(what, fabs(1200 * log2(f / fs0)) < 1 && h1 - h2 > 40 && fabs(h1 - h3 - 9.5) < 2);
+    }
+    {   /* the pulse's width: MANUAL 0 = 50 %, 64 ~ 26 %, 127 = 2 % */
+        static const uint8_t PW[3] = {0, 64, 127};
+        static const double WANT[3] = {0.5, 0.5 - 0.48 * 64 / 127.0, 0.02};
+        for (q = 0; q < 3; q++) {
+            double hi = 0, lo = 1e30, top = -1e30, mid, duty;
+            uint32_t a = SEC(0.3), b = SEC(1.3);
+            char what[128];
+            base_patch();
+            pv[HR_SAW] = 0;
+            pv[HR_PULSE] = 1;
+            pv[HR_PWMM] = 1;
+            pv[HR_PWM] = PW[q];
+            pv[HR_RANGE] = 0;
+            setup_own(V_MONO);
+            trk_note_on(&trk[0], 36, 100);
+            render(ybuf, b);
+            for (i = a; i < b; i++) {
+                lo = fmin(lo, ybuf[i]);
+                top = fmax(top, ybuf[i]);
+            }
+            mid = (lo + top) / 2;
+            for (i = a; i < b; i++)
+                hi += ybuf[i] > mid;
+            duty = hi / (b - a);
+            duty = duty > 0.5 ? 1 - duty : duty;
+            snprintf(what, sizeof what, "PULSE, PWM MANUAL %u: width %.3f (%.3f)", PW[q], duty, WANT[q]);
+            check(what, fabs(duty - WANT[q]) < 0.01);
+        }
+    }
+    {   /* the saw band-limited at a high note */
+        double db;
+        char what[128];
+        base_patch();
+        setup_own(V_MONO);
+        trk_note_on(&trk[0], 96, 100);
+        render(ybuf, SEC(2.5));
+        spectrum(ybuf + SEC(0.2), SEC(2.2));
+        db = off_grid_db(hz_of(96), 18000);
+        {   /* a naive saw at the same pitch */
+            double ph = 0, nv;
+            for (i = 0; i < SEC(2.5); i++) {
+                ph += hz_of(96) / FS;
+                ph -= floor(ph);
+                ybr[i] = 2 * ph - 1;
+            }
+            spectrum(ybr + SEC(0.2), SEC(2.2));
+            nv = off_grid_db(hz_of(96), 18000);
+            snprintf(what, sizeof what, "SAW at %.0f Hz: energy off the harmonic grid %.1f dB, a naive saw's %.1f (at least 12 dB less)", hz_of(96), db, nv);
+            check(what, db < nv - 12);
+        }
+    }
+
+    /* 3. the VCF on noise: the response re the open filter at the cutoff and an octave above */
+    {
+        static const uint8_t FQ[3] = {48, 64, 80};
+        static double open_[SEC(4)];
+        for (q = 0; q < 3; q++) {
+            double fc = 20.0 * pow(2, 10.0 * FQ[q] / 127.0), r_lo, r_c, r_o, r_o2, o_lo, o_c, o_o, o_o2;
+            char what[200];
+            base_patch();
+            pv[HR_SAW] = 0;
+            pv[HR_NOISE] = 64;
+            setup_own(V_MONO);
+            trk_note_on(&trk[0], 60, 100);
+            render(open_, SEC(4));
+            spectrum(open_ + SEC(0.2), SEC(3.8));
+            o_lo = band_db(fc / 4); o_c = band_db(fc); o_o = band_db(fc * 2); o_o2 = band_db(fc * 4);
+            pv[HR_FREQ] = FQ[q];
+            setup_own(V_MONO);
+            trk_note_on(&trk[0], 60, 100);
+            render(ybuf, SEC(4));
+            spectrum(ybuf + SEC(0.2), SEC(3.8));
+            r_lo = band_db(fc / 4) - o_lo; r_c = band_db(fc) - o_c; r_o = band_db(fc * 2) - o_o; r_o2 = band_db(fc * 4) - o_o2;
+            snprintf(what, sizeof what, "VCF FREQ %u (%.0f Hz): %+.1f dB at fc/4, %+.1f at fc (-12), %+.1f at 2fc, %+.1f at 4fc (24 dB/oct)",
+                     FQ[q], fc, r_lo, r_c, r_o, r_o2);
+            check(what, fabs(r_lo) < 2 && fabs(r_c + 12) < 3 && r_o < -20 && r_o2 - r_o < -18);
+        }
+    }
+    {   /* self-oscillation: RESONANCE 127 sings on the cutoff, KYBD 127 an octave for an octave; 90 does not sing */
+        double f1, f2, a1, a90;
+        char what[200];
+        base_patch();
+        pv[HR_SAW] = 0;
+        pv[HR_RES] = 127;
+        pv[HR_KYBD] = 127;
+        pv[HR_FREQ] = 74;
+        setup_own(V_MONO);
+        trk_note_on(&trk[0], 60, 100);
+        render(ybuf, SEC(2.5));
+        a1 = rms_of(ybuf, SEC(1), SEC(2.5));
+        spectrum(ybuf + SEC(0.3), SEC(2.2));
+        f1 = peak_hz(50, 15000);
+        setup_own(V_MONO);
+        trk_note_on(&trk[0], 72, 100);
+        render(ybuf, SEC(2.5));
+        spectrum(ybuf + SEC(0.3), SEC(2.2));
+        f2 = peak_hz(50, 15000);
+        pv[HR_RES] = 90;
+        setup_own(V_MONO);
+        trk_note_on(&trk[0], 60, 100);
+        render(ybuf, SEC(2.5));
+        a90 = rms_of(ybuf, SEC(1), SEC(2.5));
+        snprintf(what, sizeof what, "RES 127 sings: %.0f Hz (the cutoff %.0f), a key an octave up %.0f Hz (x%.3f), level %.0f; RES 90 silent (%.1f)",
+                 f1, 20.0 * pow(2, 10.0 * 74 / 127.0), f2, f2 / f1, a1, a90);
+        check(what, fabs(1200 * log2(f1 / (20.0 * pow(2, 10.0 * 74 / 127.0)))) < 80 && fabs(f2 / f1 - 2) < 0.03 && a1 > 2000 && a90 < 5);
+    }
+
+    /* 4. the envelope (VCA ENV, the VCF open): attack to the peak (R 0), release to -60 dB (A 0) */
+    {
+        static const uint8_t T[3] = {0, 64, 127};
+        for (q = 0; q < 3; q++) {
+            double ta_want = 0.0015 * pow(3.0 / 0.0015, T[q] / 127.0), tr_want = 0.0015 * pow(12.0 / 0.0015, T[q] / 127.0);
+            double ref, ta, tr;
+            uint32_t off = SEC(ta_want + 0.3), len;
+            char what[200];
+            base_patch();
+            pv[HR_A] = T[q];
+            setup_own(V_MONO);
+            trk_note_on(&trk[0], 69, 100);
+            render(ybuf, off);
+            ref = rms_of(ybuf, off - SEC(0.1), off);
+            ta = t_reach(ybuf, 0, off, ref, 0.97, 0) / 0.97;    /* (a straight line: 97 % of the way at 97 % of its time) */
+            base_patch();
+            pv[HR_R] = T[q];
+            setup_own(V_MONO);
+            trk_note_on(&trk[0], 69, 100);
+            off = SEC(0.2);
+            len = off + SEC(tr_want + 0.5);
+            render(ybuf, off);
+            trk_note_off(&trk[0], 69);
+            render(ybuf + off, len - off);
+            ref = rms_of(ybuf, off - SEC(0.1), off);
+            tr = t_reach(ybuf, off, len, ref, 0.001, 1);
+            snprintf(what, sizeof what, "ENV A / R %3u: attack %.4f s (%.4f), release to -60 dB %.3f s (%.3f)", T[q], ta, ta_want, tr, tr_want);
+            check(what, ta > 0 && fabs(ta - ta_want) < 0.003 + 0.1 * ta_want && tr > 0 && fabs(tr - tr_want) < 0.003 + 0.1 * tr_want);
+        }
+    }
+    {   /* GATE: full at once, off at once, the envelope's slow attack ignored */
+        double a0, a1, a2;
+        char what[160];
+        base_patch();
+        pv[HR_VCAM] = 1;
+        pv[HR_A] = 127;
+        pv[HR_R] = 127;
+        setup_own(V_MONO);
+        trk_note_on(&trk[0], 69, 100);
+        render(ybuf, SEC(0.5));
+        trk_note_off(&trk[0], 69);
+        render(ybuf + SEC(0.5), SEC(0.5));
+        a0 = rms_of(ybuf, SEC(0.005), SEC(0.02));
+        a1 = rms_of(ybuf, SEC(0.3), SEC(0.5));
+        a2 = rms_of(ybuf, SEC(0.51), SEC(0.6));
+        snprintf(what, sizeof what, "VCA GATE: at once (%.0f of %.0f in the first 20 ms), off at once (%.1f), the voice free", a0, a1, a2);
+        check(what, a0 > 0.95 * a1 && a2 < 1 && !trk[0].v[0].active);
+    }
+
+    /* 5. six voices; the LFO DELAY */
+    {
+        uint32_t k, nv = 0;
+        char what[128];
+        base_patch();
+        setup_own(V_POLY);
+        for (k = 0; k < 7; k++)
+            trk_note_on(&trk[0], 48 + 3 * k, 100);
+        render(ybuf, SEC(0.3));
+        for (k = 0; k < NVOICE; k++)
+            nv += trk[0].v[k].active && trk[0].v[k].gate;
+        snprintf(what, sizeof what, "POLY: seven keys held, %u voices sound (six)", nv);
+        check(what, nv == 6);
+    }
+    {   /* DELAY 127: no vibrato at first, full after 3 s */
+        double d0, d1;
+        uint32_t w;
+        char what[160];
+        base_patch();
+        pv[HR_DLFO] = 60;
+        pv[HR_LFOD] = 127;
+        setup_own(V_MONO);
+        trk[0].p[P_LRATE] = 80;
+        trk_note_on(&trk[0], 69, 100);
+        render(ybuf, SEC(4.5));
+        for (d0 = 1e9, d1 = 0, w = 0; w < 20; w++) {   /* the pitch's swing in 50 ms windows */
+            double f = pitch_of(ybuf, SEC(0.05) + w * SEC(0.01), SEC(0.1) + w * SEC(0.01));
+            (void)f;
+        }
+        {
+            double lo = 1e9, hi = 0, lo2 = 1e9, hi2 = 0;
+            for (w = 0; w < 20; w++) {
+                double f = pitch_of(ybuf, SEC(0.02) + w * SEC(0.01), SEC(0.06) + w * SEC(0.01));
+                lo = fmin(lo, f); hi = fmax(hi, f);
+                f = pitch_of(ybuf, SEC(3.5) + w * SEC(0.04), SEC(3.54) + w * SEC(0.04));
+                lo2 = fmin(lo2, f); hi2 = fmax(hi2, f);
+            }
+            d0 = 1200 * log2(hi / lo);
+            d1 = 1200 * log2(hi2 / lo2);
+        }
+        snprintf(what, sizeof what, "LFO DELAY 127: vibrato %.1f cents in the first 0.25 s, %.0f cents after 3.5 s", d0, d1);
+        check(what, d0 < 15 && d1 > 100);
+    }
+
+    /* 6. the HPF and the chorus (the track's post) */
+    {
+        double e[4];
+        char what[200];
+        for (q = 0; q < 4; q++) {
+            base_patch();
+            pv[HR_HPF] = (uint8_t)q;
+            setup_own(V_MONO);
+            trk_note_on(&trk[0], 33, 100);                   /* A1, 55 Hz */
+            render_post(ybuf, ybr, SEC(2));
+            spectrum(ybuf + SEC(0.2), SEC(1.8));
+            e[q] = band_db(55);
+        }
+        snprintf(what, sizeof what, "HPF at 55 Hz: 0 %+.1f dB, 2 %+.1f, 3 %+.1f re 1 (boost, cut, more cut)", e[0] - e[1], e[2] - e[1], e[3] - e[1]);
+        check(what, e[0] - e[1] > 6 && e[2] - e[1] < -9 && e[3] - e[1] < e[2] - e[1] - 6);
+    }
+    for (q = 1; q <= 2; q++) {   /* chorus on a 100 Hz sine: L and R differ, and |L - R| swells twice a cycle of its LFO */
+        static int32_t bb[CTL], sd[CTL];
+        static double env_[400];
+        double cor, sl = 0, sr = 0, slr = 0, rate = 0;
+        uint32_t w, nw = 0, k;
+        char what[200];
+        base_patch();
+        pv[HR_CHO] = (uint8_t)q;
+        setup_own(V_MONO);
+        duo_eff[0].ok = 0;
+        hera_block(&trk[0]);                                 /* (the patch into the ISR's copy) */
+        for (i = 0; i < SEC(8); i += CTL) {
+            for (k = 0; k < CTL; k++)
+                bb[k] = (int32_t)(16000 * sin(2 * M_PI * 100.0 * (i + k) / FS));
+            hera_post(&trk[0], bb, sd, CTL);
+            for (k = 0; k < CTL; k++) {
+                ybuf[i + k] = bb[k] + sd[k];
+                ybr[i + k] = bb[k] - sd[k];
+            }
+        }
+        for (i = SEC(0.5); i < SEC(8); i++) {
+            sl += ybuf[i] * ybuf[i];
+            sr += ybr[i] * ybr[i];
+            slr += ybuf[i] * ybr[i];
+        }
+        cor = slr / sqrt(sl * sr);
+        for (w = 0; SEC(0.5) + (w + 1) * SEC(0.02) <= SEC(8) && w < 400; w++, nw++) {
+            double e = 0;
+            for (i = SEC(0.5) + w * SEC(0.02); i < SEC(0.5) + (w + 1) * SEC(0.02); i++)
+                e += (ybuf[i] - ybr[i]) * (ybuf[i] - ybr[i]);
+            env_[w] = sqrt(e);
+        }
+        {
+            uint32_t nz = 0;
+            double mean = 0, first = 0, last = 0;
+            for (w = 0; w < nw; w++)
+                mean += env_[w];
+            mean /= nw;
+            for (w = 1; w < nw; w++)
+                if (env_[w - 1] < mean && env_[w] >= mean) {
+                    if (!nz++)
+                        first = w;
+                    last = w;
+                }
+            rate = nz > 2 ? 50.0 * (nz - 1) / (last - first) / 2 : 0;
+        }
+        snprintf(what, sizeof what, "CHORUS %s: left / right correlation %.3f (stereo), its LFO %.3f Hz (%.3f)", q == 1 ? "I" : "II", cor, rate,
+                 q == 1 ? 0.513 : 0.863);
+        check(what, cor < 0.995 && fabs(rate / (q == 1 ? 0.513 : 0.863) - 1) < 0.1);
+    }
+
+    /* 7. stress */
+    {
+        uint32_t seed = 12345, it, k;
+        double pk = 0;
+        int nan = 0;
+        for (it = 0; it < 200; it++) {
+            for (k = 0; k < DP_NUM; k++) {
+                seed = seed * 1664525u + 1013904223u;
+                pv[k] = (uint8_t)((seed >> 24) % (duo_max(k) + 1u));
+            }
+            pv[HR_VCA] = 127;
+            setup_own(it & 1 ? V_POLY : V_UNISON);
+            for (k = 0; k < 6; k++) {
+                seed = seed * 1664525u + 1013904223u;
+                trk_note_on(&trk[0], 24 + (seed >> 26) % 72, 127);
+            }
+            midi_bend_q8[0] = (int32_t)((seed >> 8) % 1025) - 512;
+            render_post(ybuf, ybr, SEC(0.4));
+            for (k = 0; k < 128; k++)
+                trk_note_off(&trk[0], k);
+            render_post(ybuf + SEC(0.4), ybr + SEC(0.4), SEC(0.2));
+            midi_bend_q8[0] = 0;
+            for (i = 0; i < SEC(0.6); i++) {
+                if (ybuf[i] != ybuf[i])
+                    nan = 1;
+                pk = fmax(pk, fmax(fabs(ybuf[i]), fabs(ybr[i])));
+            }
+        }
+        {
+            char what[128];
+            snprintf(what, sizeof what, "200 random patches, chords, bends: bounded (peak %.0f)", pk);
+            check(what, !nan && pk < 8 * 65536.0);
+        }
+    }
+    printf("hera: %s\n", bad ? "FAILED" : "all ok");
+    return bad ? 1 : 0;
+}

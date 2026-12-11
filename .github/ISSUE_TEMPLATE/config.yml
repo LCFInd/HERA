@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: FMini-1 (the app DUO is built on)
+    url: https://github.com/ruppert/fmini-1
+    about: A problem in what DUO inherits from FMini-1 may belong there.
+  - name: Felucca (the sound core, MIDI, USB, storage, the update loader)
+    url: https://github.com/hugelton/Felucca
+    about: A problem in Felucca's own code may belong there.
