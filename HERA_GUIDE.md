@@ -97,3 +97,8 @@ build/host/hera_demo demo.wav            # SOLO=n: track n alone
 ffmpeg -i demo.wav -b:a 256k extras/demo/HERA_EBM_demo.mp3
 ```
 
+`extras/demo/HERA_futurepop_demo.mp3`: 40 bars at 132 BPM in A minor (Am F C G), in the futurepop manner (the melodic side of
+EBM: anthemic leads, chorused pads, sequenced arpeggios), original music (`tests/hera_futurepop.c`): an offbeat 16th bass, a
+16th arpeggio with CHORUS II and the ping-pong delay that becomes the lead in the choruses (PORTA, the vibrato fading in by
+LFO DELAY), a PWM pad with CHORUS I in a long hall, the DEEP KIT. Built and run as `hera_demo` (`SOLO=n` works too).
+
