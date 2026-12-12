@@ -13,7 +13,7 @@ corrected (as DUO's chip models are, tools/duo_filter.py):
   * the sliders' laws: the times exponential in the slider (1.5 ms at 0, the spec's top at 127); a decay / release time
     is the fall to -60 dB (time constant t / ln 1000), the attack a straight line to the peak (the 106's envelope is made
     by its CPU: linear attack, exponential decay and release);
-  * the VCF: CUTOFF 0..127 -> 20 Hz .. 20 kHz, exponential (10 octaves); KYBD at 127 tracks the keys 1:1 from middle C;
+  * the VCF: KYBD at 127 tracks the keys 1:1 from middle C;
     ENV at 127 sweeps +8 octaves, LFO at 127 +-3 octaves; RESONANCE: the feedback k of a four-pole ladder (k = 4 sings),
     linear in the slider up to 4.7 at 127 (it sings from about 85 % of the travel), the passband's fall with k made up by
     half (input gain 1 + k / 2: the 106's bass thins with resonance, but not by the ideal ladder's 1 / (1 + k));
@@ -39,6 +39,11 @@ measured:
     before (its RMS: the presets keep their balance); the sub and the noise are not measured and keep their levels;
   * the DCO 0.94 dB quieter an octave up (0 dB at middle C; measured C1 .. C5, held past C1 and an octave past C5);
   * PWM 0: the pulse high 50.84 % of the cycle (not 50: even harmonics 31 dB down), 2.84 % at 127 (the same 0.48 span).
+The VCF's FREQ law is MEASURED the same way (tools/hera_vcf_fit.py: noise through it at RES 0, FREQ 0 25 50 75 100 %, each
+a four-pole low pass, 0.7 .. 1.1 dB of residual; at 0 and 25 % the slope fits 4.03 poles): 25.7 Hz, 50.5 Hz, 775 Hz,
+5.29 kHz, 21.8 kHz, an S (one octave over the first quarter, then fast), joined by a monotone cubic on the octaves
+(PCHIP); between the five points the law is that curve's guess. The plugin's own top end (about 6 poles at 16 kHz, the same
+at every setting) is left out. The factory sounds' FREQ moved to keep their cutoffs (freq_for_old: within half a semitone).
 """
 import math, pathlib, sys
 
@@ -49,7 +54,8 @@ CTL = 32                                   # samples a control block (the envelo
 T_MIN = 0.0015                             # every envelope segment at 0
 T_ATT_MAX, T_DR_MAX = 3.0, 12.0            # the spec's tops: ATTACK, DECAY / RELEASE
 DB_FALL = 60.0                             # a decay / release time: the fall to -60 dB
-CUT_LO_HZ, CUT_OCT = 20.0, 10.0            # CUTOFF 0 and its span
+VCF_FREQ_HZ = ((0.00, 25.7), (0.25, 50.5), (0.50, 774.9), (0.75, 5285.9), (1.00, 21814.6))   # tools/hera_vcf_fit.py
+CUT_OLD_LO_HZ, CUT_OLD_OCT = 20.0, 10.0    # v0.1 .. v0.2's law (20 Hz x 2^(10 v / 127)): the factory sounds' FREQ were set on it
 KBD_NOTE0 = 60                             # KYBD's reference: middle C
 ENV_OCT, LFO_OCT = 8.0, 3.0                # ENV and LFO at 127
 K_MAX = 4.7                                # RESONANCE at 127
@@ -81,8 +87,33 @@ def t_dr(v):
     return T_MIN * (T_DR_MAX / T_MIN) ** (v / 127.0)
 
 
-def cut_hz(v):
-    return CUT_LO_HZ * 2.0 ** (CUT_OCT * v / 127.0)
+def pchip(xs, ys, x):                      # a monotone cubic through (xs, ys) (Fritsch-Carlson)
+    n = len(xs)
+    h = [xs[i + 1] - xs[i] for i in range(n - 1)]
+    d = [(ys[i + 1] - ys[i]) / h[i] for i in range(n - 1)]
+    m = [0.0] * n
+    m[0], m[-1] = d[0], d[-1]
+    for i in range(1, n - 1):
+        if d[i - 1] * d[i] > 0:
+            w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+            m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+    i = min(max(0, sum(1 for xv in xs[1:-1] if x >= xv)), n - 2)
+    t = (x - xs[i]) / h[i]
+    return (ys[i] * (2 * t ** 3 - 3 * t ** 2 + 1) + h[i] * m[i] * (t ** 3 - 2 * t ** 2 + t) +
+            ys[i + 1] * (-2 * t ** 3 + 3 * t ** 2) + h[i] * m[i + 1] * (t ** 3 - t ** 2))
+
+
+def cut_hz(v):                             # FREQ 0..127 -> the cutoff, Hz (the measured law)
+    return 2.0 ** pchip([p[0] for p in VCF_FREQ_HZ], [math.log2(p[1]) for p in VCF_FREQ_HZ], v / 127.0)
+
+
+def cut_old_hz(v):
+    return CUT_OLD_LO_HZ * 2.0 ** (CUT_OLD_OCT * v / 127.0)
+
+
+def freq_for_old(v_old):                   # the FREQ that gives the old law's cutoff at v_old
+    want = math.log2(cut_old_hz(v_old))
+    return min(range(128), key=lambda v: abs(math.log2(cut_hz(v)) - want))
 
 
 def midi16(f):
@@ -182,6 +213,8 @@ def emit(path):
     arr("HERA_DCO_LVL", "uint16_t", [round(16384 * 10 ** (DCO_DB_OCT * (min(max(n, DCO_LVL_NOTES[0]), DCO_LVL_NOTES[1]) - 60) / 12 / 20))
                                      for n in range(128)], 12,
         "/* the DCO at MIDI note n -> its level, Q14 (%.2f dB an octave, 0 dB at middle C) */" % DCO_DB_OCT)
+    arr("HERA_FREQ_V1", "uint8_t", [freq_for_old(v) for v in range(128)], 16,
+        "/* a patch of format 1 (v0.1.0, v0.2.0: FREQ on 20 Hz x 2^(10 v / 127)) -> the FREQ with the same cutoff on the measured law */")
     arr("HERA_K", "uint16_t", [round(4096 * res_k(v)) for v in range(128)], 12,
         "/* RESONANCE 0..127 -> the ladder's feedback k, Q12 (sings at 4) */")
     arr("HERA_KIN", "uint16_t", [round(4096 * (1 + 0.5 * res_k(v))) for v in range(128)], 12,

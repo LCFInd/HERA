@@ -3,7 +3,7 @@
 **HERA** (LCFInd) is built on **DUO** (LCFInd, https://github.com/LCFInd/DUO, GPL-3.0-only): its app, sequencer, tracks, effects
 and storage. The HERA engine is new (`firmware/src/eng_hera.c`, `tools/hera_model.py`); some of its estimates (the HPF's corners,
 the chorus's centre delay, depths and rates, the PWM's range, the voices' spread) are the published figures of kayrock's
-KR-106 model (https://kayrock.org/kr106/), used as numbers only. The DCO's shape and levels are measured from the owner's
+KR-106 model (https://kayrock.org/kr106/), used as numbers only. The DCO's shape and levels and the VCF's FREQ law are measured from the owner's
 recordings of Cherry Audio's DCO-106 (https://cherryaudio.com), numbers only (no code or data of theirs). The panel's ranges
 are Roland's published Juno-106 specifications. Juno-106 is a trademark of Roland Corporation; HERA is not affiliated with Roland.
 

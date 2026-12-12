@@ -17,7 +17,7 @@ font = base64.b64encode(open(f'{emu}/fonts/DotGothic16-subset.woff', 'rb').read(
 NOTE = '''<div class="note" id="howto">
   <b>HERA: a test build.</b> This is the real firmware compiled for the browser: a six-voice polysynth in the style of the Juno-106
   (one DCO a voice with SAW, PULSE, SUB and NOISE, the IR3109 four-pole VCF, one envelope, the VCA, the HPF and the chorus I / II).
-  Its numbers are Roland's published ranges, the DCO's shape and levels measured from a Juno-106 emulation, and estimates
+  Its numbers are Roland's published ranges, the DCO and the filter's FREQ law measured from a Juno-106 emulation, and estimates
   still to be measured on a real 106.
   {start} it starts on <b>H1 BRASS</b>. Turn the <b>PRESETS</b> knob for H2 STRINGS, H3 SUB BASS, H4 PWM PAD, H5 ORGAN,
   H6 PLUCK, H7 WHISTLE, H8 WIND, <b>H9 POLY ARP</b> (hold a chord), H10 BASS, <b>H11 SEQ BASS</b> (press <span class="k">PLAY</span>:

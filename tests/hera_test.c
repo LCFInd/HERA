@@ -206,6 +206,7 @@ static double pitch_of(const double *y, uint32_t a, uint32_t b)
     return nz > 2 ? (double)FS * (nz - 1) / (last - first) : 0;
 }
 static double hz_of(int note) { return 440.0 * pow(2, (note - 69) / 12.0); }
+static double cut_of(int v) { return 440.0 * pow(2, (HERA_CUT[v] / 16.0 - 69) / 12.0); }   /* FREQ's cutoff (the table's law) */
 
 /* track 0 = HERA playing patch pv as its own; base: SAW, 8', the VCF open and flat, ENV held, VCA at 0 dB, no chorus */
 static uint8_t pv[DP_SIZE];
@@ -456,12 +457,44 @@ int main(int argc, char **argv)
         }
     }
 
+    {   /* a sound saved before the measured law (format 1) keeps its cutoff; one of format 2 keeps its bytes */
+        uint8_t a[DP_SIZE], b[DP_SIZE];
+        char what[160];
+        memcpy(a, DUO_FACTORY[0], DP_SIZE);
+        a[HR_FMT] = 1;
+        a[HR_FREQ] = 26;                                  /* 83 Hz on the old law */
+        memcpy(b, a, DP_SIZE);
+        b[HR_FMT] = HERA_FMT;
+        duo_sanitize(a);
+        duo_sanitize(b);
+        snprintf(what, sizeof what, "an old sound's FREQ 26 (83 Hz) -> %u (%.0f Hz), format %u; a current one keeps %u",
+                 a[HR_FREQ], cut_of(a[HR_FREQ]), a[HR_FMT], b[HR_FREQ]);
+        check(what, fabs(1200 * log2(cut_of(a[HR_FREQ]) / (20.0 * pow(2, 10.0 * 26 / 127.0)))) < 50 && a[HR_FMT] == HERA_FMT &&
+                    b[HR_FREQ] == 26);
+    }
+
+    /* 3. FREQ's law against the measured cutoffs (tools/hera_model.py VCF_FREQ_HZ: noise through DCO-106 at RES 0) */
+    {
+        static const double M[5] = {25.7, 50.5, 774.9, 5285.9, 21814.6};   /* at FREQ 0, 25, 50, 75, 100 % */
+        double worst = 0, got[5];
+        char what[160];
+        for (q = 0; q < 5; q++) {
+            double x = 127.0 * q / 4, fr = x - floor(x);  /* (25 % is FREQ 31.75: between the table's steps, linearly) */
+            int v = (int)floor(x), v1 = v < 127 ? v + 1 : 127;
+            got[q] = 440.0 * pow(2, ((HERA_CUT[v] + (HERA_CUT[v1] - HERA_CUT[v]) * fr) / 16.0 - 69) / 12.0);
+            worst = fmax(worst, fabs(1200 * log2(got[q] / M[q])));
+        }
+        snprintf(what, sizeof what, "VCF FREQ's law: 0 / 25 / 50 / 75 / 100 %% at %.1f / %.1f / %.0f / %.0f / %.0f Hz (the measured, worst %.0f cents)",
+                 got[0], got[1], got[2], got[3], got[4], worst);
+        check(what, worst < 10);
+    }
+
     /* 3. the VCF on noise: the response re the open filter at the cutoff and an octave above */
     {
         static const uint8_t FQ[3] = {48, 64, 80};
         static double open_[SEC(4)];
         for (q = 0; q < 3; q++) {
-            double fc = 20.0 * pow(2, 10.0 * FQ[q] / 127.0), r_lo, r_c, r_o, r_o2, o_lo, o_c, o_o, o_o2;
+            double fc = cut_of(FQ[q]), r_lo, r_c, r_o, r_o2, o_lo, o_c, o_o, o_o2;
             char what[200];
             base_patch();
             pv[HR_SAW] = 0;
@@ -507,8 +540,8 @@ int main(int argc, char **argv)
         render(ybuf, SEC(2.5));
         a90 = rms_of(ybuf, SEC(1), SEC(2.5));
         snprintf(what, sizeof what, "RES 127 sings: %.0f Hz (the cutoff %.0f), a key an octave up %.0f Hz (x%.3f), level %.0f; RES 90 silent (%.1f)",
-                 f1, 20.0 * pow(2, 10.0 * 74 / 127.0), f2, f2 / f1, a1, a90);
-        check(what, fabs(1200 * log2(f1 / (20.0 * pow(2, 10.0 * 74 / 127.0)))) < 80 && fabs(f2 / f1 - 2) < 0.03 && a1 > 2000 && a90 < 5);
+                 f1, cut_of(74), f2, f2 / f1, a1, a90);
+        check(what, fabs(1200 * log2(f1 / cut_of(74))) < 80 && fabs(f2 / f1 - 2) < 0.03 && a1 > 2000 && a90 < 5);
     }
 
     /* 4. the envelope (VCA ENV, the VCF open): attack to the peak (R 0), release to -60 dB (A 0) */

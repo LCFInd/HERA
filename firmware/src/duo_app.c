@@ -1685,7 +1685,7 @@ static uint32_t da_sound_keys(void)
  * oscilloscope, v0.3.5: da_scope) and ABOUT (the splash with the version).
  * SELECT picks a line, ALGORITHM changes it (or opens MIDI CC / ABOUT); GLO goes back, then closes. The settings are
  * kept in the flash settings record (favorites.factory rows 7 and 8: no engine of this firmware uses them). */
-#define DUO_VERSION "v0.2.0"                     /* HERA's (the name kept from DUO: the emulator and the installer read it) */
+#define DUO_VERSION "v0.3.0"                     /* HERA's (the name kept from DUO: the emulator and the installer read it) */
 /* the controls a CC can reach: every knob and switch of the pages (a control on two pages once), four of the FX pop-ups'
  * settings, then the ARP pop-up's six lines. Page and place in PNL_PAGE, and the CC each answers to out of the box: the
  * usual ones where there is one (5 glide time, 7 volume, 71 resonance, 72 release, 73 attack, 74 cutoff, 75 decay,

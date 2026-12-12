@@ -59,10 +59,10 @@ enum {                                  /* the patch's bytes: the 106's sliders 
     HR_TUNE,                            /* 64 = A 440, +-100 cents */
     HR_FBEND,                           /* the bender's depth into the VCF (the 106's BEND SENS VCF) */
     DP_DTYPE, DP_DTONE, DP_DOUT,        /* the DRIVE's TYPE (0 SOFT, 1 TUBE, 2 DIST), TONE, OUTPUT (64 = x1): fx.c track_dist, as DUO's */
-    HR_FMT,                             /* the patch's format: 1 */
+    HR_FMT,                             /* the patch's format: 2 (1: v0.1.0 and v0.2.0, FREQ on the old law) */
     DP_NUM
 };
-#define HERA_FMT 1u
+#define HERA_FMT 2u
 
 static uint8_t duo_patch[NTRK][DP_SIZE];          /* the tracks' own patches (main loop writes, then duo_pgen) */
 static volatile uint8_t duo_pgen[NTRK];
@@ -90,6 +90,8 @@ static uint32_t duo_max(uint32_t i)
 static void duo_sanitize(uint8_t *v)
 {
     uint32_t i;
+    if (v[HR_FMT] == 1u)                          /* (v0.1.0, v0.2.0: FREQ to the same cutoff on the measured law) */
+        v[HR_FREQ] = HERA_FREQ_V1[v[HR_FREQ] & 127u];
     v[HR_FMT] = HERA_FMT;
     for (i = 0; i < DP_SIZE; i++)
         v[i] = i < DP_NUM ? (uint8_t)(v[i] > duo_max(i) ? duo_max(i) : v[i]) : 0;
@@ -127,18 +129,18 @@ static __attribute__((unused)) void hera_from_106(const uint8_t *j, uint8_t *v, 
      0, 64, 64, HERA_FMT}
 static const uint8_t DUO_FACTORY[DUO_NFACTORY][DP_SIZE] = {
     /*   dly dlfo pwm noi frq res env flfo kyb vca  A   D   S   R  sub rng pls saw cho pwmm vcam envp hpf */
-    SIXP(0,  0,  0,  0,  52, 20, 58, 0,  80, 100, 8,  60, 70, 36, 0,  1,  0,  1,  1,  0,  0,  0,  1),    /* 0 BRASS */
-    SIXP(70, 12, 60, 0, 70, 8, 0, 0, 60, 106, 72, 80, 110, 76, 0, 1, 1, 1, 2, 0, 0, 0, 2),    /* 1 STRINGS */
-    SIXP(0, 0, 40, 0, 26, 42, 52, 0, 40, 122, 0, 50, 30, 20, 110, 0, 1, 0, 0, 1, 0, 0, 1),   /* 2 SUB BASS */
-    SIXP(40, 0, 80, 0, 64, 12, 10, 0, 60, 88, 50, 80, 110, 70, 30, 1, 1, 0, 1, 0, 0, 0, 1),   /* 3 PWM PAD */
-    SIXP(0, 0, 60, 0, 78, 0, 0, 0, 80, 80, 0, 0, 127, 18, 90, 1, 1, 0, 1, 1, 1, 0, 0),   /* 4 ORGAN */
-    SIXP(0, 0, 0, 0, 34, 70, 66, 0, 90, 118, 0, 46, 0, 40, 0, 1, 0, 1, 2, 0, 0, 0, 1),   /* 5 PLUCK */
-    SIXP(60, 18, 0, 0, 56, 118, 0, 0, 127, 127, 40, 60, 110, 60, 0, 1, 0, 0, 1, 0, 0, 0, 2),    /* 6 WHISTLE */
-    SIXP(0,  0,  0,  127, 20, 90, 90, 30, 0, 100, 90, 110, 60, 100, 0, 1, 0,  0,  2,  0,  0,  0,  3),    /* 7 WIND */
-    SIXP(0, 0, 0, 0, 40, 50, 70, 0, 70, 112, 0, 40, 20, 30, 64, 1, 0, 1, 1, 0, 0, 0, 1),   /* 8 POLY ARP */
-    SIXP(0, 0, 0, 0, 30, 30, 76, 0, 50, 122, 0, 56, 30, 16, 100, 0, 0, 1, 0, 0, 0, 0, 1),   /* 9 BASS */
-    SIXP(0,  0,  50, 0,  36, 40, 70, 0,  70, 120, 0,  60, 50, 40, 80, 0,  1,  1,  0,  1,  0,  0,  1),   /* 10 SEQ BASS (SLOT 11) */
-    SIXP(30, 20, 40, 0,  60, 30, 30, 0,  80, 120, 4,  70, 90, 40, 60, 1,  1,  1,  1,  0,  0,  0,  1),   /* 11 UNISON LEAD (SLOT 12) */
+    SIXP(0,  0,  0,  0,  54, 20, 58, 0,  80, 100, 8,  60, 70, 36, 0,  1,  0,  1,  1,  0,  0,  0,  1),    /* 0 BRASS */
+    SIXP(70, 12, 60, 0, 66, 8, 0, 0, 60, 106, 72, 80, 110, 76, 0, 1, 1, 1, 2, 0, 0, 0, 2),    /* 1 STRINGS */
+    SIXP(0, 0, 40, 0, 40, 42, 52, 0, 40, 122, 0, 50, 30, 20, 110, 0, 1, 0, 0, 1, 0, 0, 1),   /* 2 SUB BASS */
+    SIXP(40, 0, 80, 0, 61, 12, 10, 0, 60, 88, 50, 80, 110, 70, 30, 1, 1, 0, 1, 0, 0, 0, 1),   /* 3 PWM PAD */
+    SIXP(0, 0, 60, 0, 72, 0, 0, 0, 80, 80, 0, 0, 127, 18, 90, 1, 1, 0, 1, 1, 1, 0, 0),   /* 4 ORGAN */
+    SIXP(0, 0, 0, 0, 45, 70, 66, 0, 90, 118, 0, 46, 0, 40, 0, 1, 0, 1, 2, 0, 0, 0, 1),   /* 5 PLUCK */
+    SIXP(60, 18, 0, 0, 57, 118, 0, 0, 127, 127, 40, 60, 110, 60, 0, 1, 0, 0, 1, 0, 0, 0, 2),    /* 6 WHISTLE */
+    SIXP(0,  0,  0,  127, 35, 90, 90, 30, 0, 100, 90, 110, 60, 100, 0, 1, 0,  0,  2,  0,  0,  0,  3),    /* 7 WIND */
+    SIXP(0, 0, 0, 0, 48, 50, 70, 0, 70, 112, 0, 40, 20, 30, 64, 1, 0, 1, 1, 0, 0, 0, 1),   /* 8 POLY ARP */
+    SIXP(0, 0, 0, 0, 42, 30, 76, 0, 50, 122, 0, 56, 30, 16, 100, 0, 0, 1, 0, 0, 0, 0, 1),   /* 9 BASS */
+    SIXP(0,  0,  50, 0,  46, 40, 70, 0,  70, 120, 0,  60, 50, 40, 80, 0,  1,  1,  0,  1,  0,  0,  1),   /* 10 SEQ BASS (SLOT 11) */
+    SIXP(30, 20, 40, 0,  59, 30, 30, 0,  80, 120, 4,  70, 90, 40, 60, 1,  1,  1,  1,  0,  0,  0,  1),   /* 11 UNISON LEAD (SLOT 12) */
 };
 /* the arpeggiator a factory sound sets (duo_app.c da_factory_extras): MODE RATE OCT GATE, and the LFO RATE */
 static const uint8_t DUO_ARPX[DUO_NFACTORY][5] = {
