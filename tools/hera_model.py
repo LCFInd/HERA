@@ -14,9 +14,8 @@ corrected (as DUO's chip models are, tools/duo_filter.py):
     is the fall to -60 dB (time constant t / ln 1000), the attack a straight line to the peak (the 106's envelope is made
     by its CPU: linear attack, exponential decay and release);
   * the VCF: KYBD at 127 tracks the keys 1:1 from middle C;
-    ENV at 127 sweeps +8 octaves, LFO at 127 +-3 octaves; RESONANCE: the feedback k of a four-pole ladder (k = 4 sings),
-    linear in the slider up to 4.7 at 127 (it sings from about 85 % of the travel), the passband's fall with k made up by
-    half (input gain 1 + k / 2: the 106's bass thins with resonance, but not by the ideal ladder's 1 / (1 + k));
+    ENV at 127 sweeps +8 octaves, LFO at 127 +-3 octaves; RESONANCE at 100 %: k 4.25 (it sings there; where between 75
+    and 100 % it starts is a guess: the curve below crosses 4 near 93 %);
   * the HPF (the KR-106 model's figures, kayrock.org): 0 a low shelf +10 dB below 150 Hz, 1 flat, 2 a one-pole high pass
     at 240 Hz, 3 at 720 Hz;
   * the chorus (the KR-106 model's figures): a BBD line centred on 3.5 ms, a triangle LFO, I 0.513 Hz +-0.5 ms, II
@@ -43,7 +42,11 @@ The VCF's FREQ law is MEASURED the same way (tools/hera_vcf_fit.py: noise throug
 a four-pole low pass, 0.7 .. 1.1 dB of residual; at 0 and 25 % the slope fits 4.03 poles): 25.7 Hz, 50.5 Hz, 775 Hz,
 5.29 kHz, 21.8 kHz, an S (one octave over the first quarter, then fast), joined by a monotone cubic on the octaves
 (PCHIP); between the five points the law is that curve's guess. The plugin's own top end (about 6 poles at 16 kHz, the same
-at every setting) is left out. The factory sounds' FREQ moved to keep their cutoffs (freq_for_old: within half a semitone).
+at every setting) is left out. RESONANCE is MEASURED too (tools/hera_res_fit.py: noise at FREQ about 50 %, RES 100 75 50
+25 0 %): the four-pole ladder's feedback k 1.38, 2.37, 3.20 at 25, 50, 75 % (1.4 .. 1.7 dB of residual), the cutoff rising
+with it (+17, +56, +138 cents; at 100 % it sings 236 cents over RES 0's cutoff, a clean sine: 2nd harmonic -55 dB, 3rd
+-73), the bass falling (-3.7, -5.7, -7.4, -7.9 dB at 25 .. 100 %: less than the ideal ladder's 1 / (1 + k), more than
+HERA's old half make-up); each joined by a monotone cubic. The factory sounds' FREQ moved to keep their cutoffs (freq_for_old: within half a semitone).
 """
 import math, pathlib, sys
 
@@ -58,7 +61,9 @@ VCF_FREQ_HZ = ((0.00, 25.7), (0.25, 50.5), (0.50, 774.9), (0.75, 5285.9), (1.00,
 CUT_OLD_LO_HZ, CUT_OLD_OCT = 20.0, 10.0    # v0.1 .. v0.2's law (20 Hz x 2^(10 v / 127)): the factory sounds' FREQ were set on it
 KBD_NOTE0 = 60                             # KYBD's reference: middle C
 ENV_OCT, LFO_OCT = 8.0, 3.0                # ENV and LFO at 127
-K_MAX = 4.7                                # RESONANCE at 127
+RES_K = ((0.00, 0.00), (0.25, 1.38), (0.50, 2.37), (0.75, 3.20), (1.00, 4.25))   # tools/hera_res_fit.py; 100 %: a guess
+RES_SHIFT_CENTS = ((0.00, 0.00), (0.25, 16.92), (0.50, 56.23), (0.75, 138.28), (1.00, 235.59))
+RES_BASS_DB = ((0.00, 0.00), (0.25, -3.73), (0.50, -5.73), (0.75, -7.39), (1.00, -7.92))
 FC_MAX = FS * 0.45                         # the stages' tan() ceiling
 HPF_SHELF_HZ, HPF_SHELF_DB = 150.0, 10.0   # HPF 0
 HPF_HZ = (240.0, 720.0)                    # HPF 2, 3
@@ -111,6 +116,21 @@ def cut_old_hz(v):
     return CUT_OLD_LO_HZ * 2.0 ** (CUT_OLD_OCT * v / 127.0)
 
 
+def res_old_k(v):                          # v0.1 .. v0.3.0's resonance: k = 4.7 v / 127
+    return 4.7 * v / 127.0
+
+
+def res_for_old(v_old):                    # the RESONANCE with the same k on the measured law
+    return min(range(128), key=lambda v: abs(res_k(v) - res_old_k(v_old)))
+
+
+def migrate(f, r, fmt):                    # a patch's (FREQ, RESONANCE) of format 1 or 2 -> format 3's (eng_hera.c hera_migrate)
+    r2 = res_for_old(r)
+    want = round(midi16(cut_old_hz(f))) if fmt == 1 else round(midi16(cut_hz(f)))
+    f2 = min(range(128), key=lambda v: abs(round(midi16(cut_hz(v))) + round(res_shift(r2) * 16 / 100) - want))
+    return f2, r2
+
+
 def freq_for_old(v_old):                   # the FREQ that gives the old law's cutoff at v_old
     want = math.log2(cut_old_hz(v_old))
     return min(range(128), key=lambda v: abs(math.log2(cut_hz(v)) - want))
@@ -125,13 +145,26 @@ def zdf_G(f):                              # a TPT one-pole's G = g / (1 + g), g
     return g / (1.0 + g)
 
 
-def res_k(v):
-    return K_MAX * v / 127.0
+def res_k(v):                              # RESONANCE 0..127 -> the ladder's feedback k (sings at 4)
+    return pchip([p[0] for p in RES_K], [p[1] for p in RES_K], v / 127.0)
 
 
-def response_db(w, k):                     # the analog prototype 1 / ((1 + s)^4 + k), w re the cutoff, with the input gain
+def res_shift(v):                          # .. -> the cutoff's rise, cents
+    return pchip([p[0] for p in RES_SHIFT_CENTS], [p[1] for p in RES_SHIFT_CENTS], v / 127.0)
+
+
+def res_gain(v):                           # .. -> the passband's gain (the bass the resonance takes)
+    return 10 ** (pchip([p[0] for p in RES_BASS_DB], [p[1] for p in RES_BASS_DB], v / 127.0) / 20)
+
+
+def res_sings():                           # the first RESONANCE that sings (k >= 4)
+    return next(v for v in range(128) if res_k(v) >= 4.0)
+
+
+def response_db(w, v):                     # the analog prototype at RESONANCE v: (1 + k) gain / ((1 + s)^4 + k), w re the cutoff
+    k = res_k(v)
     s = complex(0.0, w)
-    h = (1.0 + 0.5 * k) / ((1.0 + s) ** 4 + k)
+    h = (1.0 + k) * res_gain(v) / ((1.0 + s) ** 4 + k)
     return 20.0 * math.log10(max(abs(h), 1e-9))
 
 
@@ -213,12 +246,16 @@ def emit(path):
     arr("HERA_DCO_LVL", "uint16_t", [round(16384 * 10 ** (DCO_DB_OCT * (min(max(n, DCO_LVL_NOTES[0]), DCO_LVL_NOTES[1]) - 60) / 12 / 20))
                                      for n in range(128)], 12,
         "/* the DCO at MIDI note n -> its level, Q14 (%.2f dB an octave, 0 dB at middle C) */" % DCO_DB_OCT)
-    arr("HERA_FREQ_V1", "uint8_t", [freq_for_old(v) for v in range(128)], 16,
-        "/* a patch of format 1 (v0.1.0, v0.2.0: FREQ on 20 Hz x 2^(10 v / 127)) -> the FREQ with the same cutoff on the measured law */")
+    arr("HERA_CUT_V1", "int16_t", [round(midi16(cut_old_hz(v))) for v in range(128)], 12,
+        "/* a patch of format 1 (v0.1.0, v0.2.0): FREQ's cutoff on its law (20 Hz x 2^(10 v / 127)), MIDI x 16 */")
+    arr("HERA_RES_V2", "uint8_t", [res_for_old(v) for v in range(128)], 16,
+        "/* a patch of format 1 or 2 (v0.1.0 .. v0.3.0: k = 4.7 x RESONANCE / 127) -> the RESONANCE with the same k */")
     arr("HERA_K", "uint16_t", [round(4096 * res_k(v)) for v in range(128)], 12,
         "/* RESONANCE 0..127 -> the ladder's feedback k, Q12 (sings at 4) */")
-    arr("HERA_KIN", "uint16_t", [round(4096 * (1 + 0.5 * res_k(v))) for v in range(128)], 12,
-        "/* .. and the input gain that makes up half the passband's fall, Q12 */")
+    arr("HERA_KIN", "uint16_t", [round(4096 * (1 + res_k(v)) * res_gain(v)) for v in range(128)], 12,
+        "/* .. and the input gain: the passband (1 / (1 + k) on its own) at the measured loss of bass, Q12 */")
+    arr("HERA_RSH", "int16_t", [round(res_shift(v) * 16 / 100) for v in range(128)], 12,
+        "/* .. and the cutoff's rise with it, MIDI x 16 (measured: the peak moves up, %.0f cents at 127) */" % res_shift(127))
     arr("HERA_ENVA", "uint32_t", [max(1, round((1 << 24) * CTL / (t_att(v) * FS))) for v in range(128)], 8,
         "/* ATTACK 0..127 -> the rise a block, Q24 of the peak (a straight line: %.1f ms .. %.1f s) */" % (t_att(0) * 1000, t_att(127)))
     arr("HERA_ENVD", "uint32_t", [max(1, round((1 << 24) * (1 - math.exp(-CTL * math.log(10 ** (DB_FALL / 20)) / (t_dr(v) * FS)))))
@@ -243,13 +280,12 @@ def emit(path):
 
     rows = []
     for rv in list(range(0, 121, 8)) + [127]:
-        k = res_k(rv)
-        rows.append([round(8 * max(-80.0, response_db(2 ** ((c - 48) * 1.5 / 12.0), k))) for c in range(73)])
+        rows.append([round(8 * max(-80.0, response_db(2 ** ((c - 48) * 1.5 / 12.0) / 2 ** (res_shift(rv) / 1200), rv))) for c in range(73)])
     arr2("HERA_GRAPH", "__attribute__((unused)) int16_t", rows, 19,
          "/* the VCF page's response: RESONANCE 0, 8 .. 120, 127 x the frequency re the cutoff (-6 .. +3 octaves, 1.5 semitones a column), dB x 8 */")
     pathlib.Path(path).write_text("\n".join(L) + "\n")
     print("wrote", path, " cutoff 0 / 64 / 127: %.0f / %.0f / %.0f Hz; k sings from RESONANCE %d" %
-          (cut_hz(0), cut_hz(64), cut_hz(127), math.ceil(4.0 / K_MAX * 127)))
+          (cut_hz(0), cut_hz(64), cut_hz(127), res_sings()))
 
 
 if __name__ == "__main__":

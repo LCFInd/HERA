@@ -98,6 +98,20 @@ and a saved sound of the old format (`HR_FMT` 1: v0.1.0, v0.2.0) gets the same i
 loads: its cutoff stays, its FREQ byte moves, and it is format 2 from then on. The demos (`tests/hera_demo.c`,
 `hera_futurepop.c`) set FREQ on the old law: rendered again they are darker at low FREQ and brighter in the middle.
 
+**RESONANCE is measured** too (v0.4.0), from the owner's recording of noise through DCO-106 at FREQ about 50 %, RES 100, 75,
+50, 25, 0 %: `tools/hera_res_fit.py NOISE_RES.wav` fits the four-pole ladder with feedback k to each and prints three
+curves, each joined by a monotone cubic in `hera_model.py`: k (`HERA_K`: 1.38, 2.37, 3.20 at 25, 50, 75 %; at 100 % it sings,
+so k is 4 or more: 4.25, a guess, which sings from RESONANCE 120), the cutoff's rise with the resonance (`HERA_RSH`, added
+to the cutoff in `hera_render` from the smoothed RES: +17, +56, +138 cents, and the tone at 100 % 236 cents over RES 0's
+cutoff), and the bass it takes (`HERA_KIN`, the input gain that leaves the passband at -3.7, -5.7, -7.4, -7.9 dB at 25 ..
+100 %; the old one made up half the ideal ladder's fall). The VCF page's graph draws the same. `hera_test` checks the
+response at 25, 50, 75 % against the measured model (third-octave bands 100 Hz .. 3 kHz: 0.5 .. 0.8 dB rms) and the bass
+(within 0.5 dB). The tone at 100 % is a clean sine in both (DCO-106's 2nd harmonic -55 dB, 3rd -73; HERA's -87, -63).
+Patch format 3: `hera_migrate` (in `duo_sanitize`) takes a sound of format 1 (v0.1.0, v0.2.0) or 2 (v0.3.0) to the
+RESONANCE with the same k (`HERA_RES_V2`) and the FREQ that puts its cutoff, lifted by that resonance, where it was
+(`HERA_CUT_V1` holds format 1's law). The factory sounds moved the same way; WHISTLE (singing at RES 127 now) is 68 cents
+higher than before, the nearest FREQ step.
+
 **The VCF** (the IR3109): four TPT one-poles (G = g / (1 + g), g = tan(pi fc / FS): `HERA_G`, a MIDI note a row, sixteenths
 between), the fourth's output fed back by k (`HERA_K`, k = 4 sings) and solved without a delay in the loop (the output predicted
 from the states: y4 = G^4 u + G^3 (1 - G) s0 + G^2 (1 - G) s1 + G (1 - G) s2 + (1 - G) s3, u = (x - k S) / (1 + k G^4)); a tanh
@@ -126,9 +140,9 @@ against 58 ns a voice-sample), so six voices are about 1.35 x DUO's two-voice PO
 `tools/hera_model.py` writes `eng_hera_tables.h`; its header says where each number comes from. Roland's published
 specifications give the panel's ranges: ATTACK 1.5 ms .. 3 s, DECAY and RELEASE 1.5 ms .. 12 s, LFO RATE 0.1 .. 30 Hz (HERA uses
 the track's LFO, 0.05 .. 40 Hz), DELAY 0 .. 3 s, KYBD 0 .. 100 %, the HPF's four positions, the chorus's OFF / I / II. The rest
-are estimates: the sliders' laws (FREQ's is measured: above), ENV's and LFO's depths, the resonance's k, the VCA's
+are estimates: the sliders' laws (FREQ's and RESONANCE's are measured: above), ENV's and LFO's depths, the VCA's
 range; the HPF's corners, the chorus's centre, depths and rates, the PWM's span and the voices' spread are the figures of
-kayrock's KR-106 model. The DCO's shape, its levels, its fall up the keyboard, PWM 0's width and FREQ's law are measured
+kayrock's KR-106 model. The DCO's shape, its levels, its fall up the keyboard, PWM 0's width, FREQ's law and the resonance are measured
 from Cherry Audio's DCO-106 (above): a real Juno-106's replace them.
 
 **To calibrate against a real Juno-106**: measure the cutoff at several FREQ positions (RES high enough to sing, KYBD 0),

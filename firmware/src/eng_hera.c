@@ -59,10 +59,10 @@ enum {                                  /* the patch's bytes: the 106's sliders 
     HR_TUNE,                            /* 64 = A 440, +-100 cents */
     HR_FBEND,                           /* the bender's depth into the VCF (the 106's BEND SENS VCF) */
     DP_DTYPE, DP_DTONE, DP_DOUT,        /* the DRIVE's TYPE (0 SOFT, 1 TUBE, 2 DIST), TONE, OUTPUT (64 = x1): fx.c track_dist, as DUO's */
-    HR_FMT,                             /* the patch's format: 2 (1: v0.1.0 and v0.2.0, FREQ on the old law) */
+    HR_FMT,                             /* the patch's format: 3 (1: v0.1.0, v0.2.0; 2: v0.3.0: hera_migrate) */
     DP_NUM
 };
-#define HERA_FMT 2u
+#define HERA_FMT 3u
 
 static uint8_t duo_patch[NTRK][DP_SIZE];          /* the tracks' own patches (main loop writes, then duo_pgen) */
 static volatile uint8_t duo_pgen[NTRK];
@@ -87,11 +87,29 @@ static uint32_t duo_max(uint32_t i)
     return i < DP_NUM ? MAXV[i] : 0u;
 }
 
+/* a patch of format 1 (v0.1.0, v0.2.0: FREQ and RESONANCE on the old laws) or 2 (v0.3.0: RESONANCE's) -> format 3: RESONANCE
+ * to the same feedback, FREQ to put the cutoff, lifted by that resonance (the measured law), where it was */
+static void hera_migrate(uint8_t *v)
+{
+    uint32_t f, best = 0, r2 = HERA_RES_V2[v[HR_RES] & 127u];
+    int32_t want = v[HR_FMT] == 1u ? HERA_CUT_V1[v[HR_FREQ] & 127u] : HERA_CUT[v[HR_FREQ] & 127u], bd = 0x7FFFFFFF;
+    for (f = 0; f < 128u; f++) {
+        int32_t d = HERA_CUT[f] + HERA_RSH[r2] - want;
+        d = d < 0 ? -d : d;
+        if (d < bd) {
+            bd = d;
+            best = f;
+        }
+    }
+    v[HR_FREQ] = (uint8_t)best;
+    v[HR_RES] = (uint8_t)r2;
+}
+
 static void duo_sanitize(uint8_t *v)
 {
     uint32_t i;
-    if (v[HR_FMT] == 1u)                          /* (v0.1.0, v0.2.0: FREQ to the same cutoff on the measured law) */
-        v[HR_FREQ] = HERA_FREQ_V1[v[HR_FREQ] & 127u];
+    if (v[HR_FMT] == 1u || v[HR_FMT] == 2u)
+        hera_migrate(v);
     v[HR_FMT] = HERA_FMT;
     for (i = 0; i < DP_SIZE; i++)
         v[i] = i < DP_NUM ? (uint8_t)(v[i] > duo_max(i) ? duo_max(i) : v[i]) : 0;
@@ -129,18 +147,18 @@ static __attribute__((unused)) void hera_from_106(const uint8_t *j, uint8_t *v, 
      0, 64, 64, HERA_FMT}
 static const uint8_t DUO_FACTORY[DUO_NFACTORY][DP_SIZE] = {
     /*   dly dlfo pwm noi frq res env flfo kyb vca  A   D   S   R  sub rng pls saw cho pwmm vcam envp hpf */
-    SIXP(0,  0,  0,  0,  54, 20, 58, 0,  80, 100, 8,  60, 70, 36, 0,  1,  0,  1,  1,  0,  0,  0,  1),    /* 0 BRASS */
-    SIXP(70, 12, 60, 0, 66, 8, 0, 0, 60, 106, 72, 80, 110, 76, 0, 1, 1, 1, 2, 0, 0, 0, 2),    /* 1 STRINGS */
-    SIXP(0, 0, 40, 0, 40, 42, 52, 0, 40, 122, 0, 50, 30, 20, 110, 0, 1, 0, 0, 1, 0, 0, 1),   /* 2 SUB BASS */
-    SIXP(40, 0, 80, 0, 61, 12, 10, 0, 60, 88, 50, 80, 110, 70, 30, 1, 1, 0, 1, 0, 0, 0, 1),   /* 3 PWM PAD */
+    SIXP(0,  0,  0,  0,  54, 16, 58, 0,  80, 100, 8,  60, 70, 36, 0,  1,  0,  1,  1,  0,  0,  0,  1),    /* 0 BRASS */
+    SIXP(70, 12, 60, 0, 66, 7, 0, 0, 60, 106, 72, 80, 110, 76, 0, 1, 1, 1, 2, 0, 0, 0, 2),    /* 1 STRINGS */
+    SIXP(0, 0, 40, 0, 40, 37, 52, 0, 40, 122, 0, 50, 30, 20, 110, 0, 1, 0, 0, 1, 0, 0, 1),   /* 2 SUB BASS */
+    SIXP(40, 0, 80, 0, 61, 10, 10, 0, 60, 88, 50, 80, 110, 70, 30, 1, 1, 0, 1, 0, 0, 0, 1),   /* 3 PWM PAD */
     SIXP(0, 0, 60, 0, 72, 0, 0, 0, 80, 80, 0, 0, 127, 18, 90, 1, 1, 0, 1, 1, 1, 0, 0),   /* 4 ORGAN */
-    SIXP(0, 0, 0, 0, 45, 70, 66, 0, 90, 118, 0, 46, 0, 40, 0, 1, 0, 1, 2, 0, 0, 0, 1),   /* 5 PLUCK */
-    SIXP(60, 18, 0, 0, 57, 118, 0, 0, 127, 127, 40, 60, 110, 60, 0, 1, 0, 0, 1, 0, 0, 0, 2),    /* 6 WHISTLE */
-    SIXP(0,  0,  0,  127, 35, 90, 90, 30, 0, 100, 90, 110, 60, 100, 0, 1, 0,  0,  2,  0,  0,  0,  3),    /* 7 WIND */
-    SIXP(0, 0, 0, 0, 48, 50, 70, 0, 70, 112, 0, 40, 20, 30, 64, 1, 0, 1, 1, 0, 0, 0, 1),   /* 8 POLY ARP */
-    SIXP(0, 0, 0, 0, 42, 30, 76, 0, 50, 122, 0, 56, 30, 16, 100, 0, 0, 1, 0, 0, 0, 0, 1),   /* 9 BASS */
-    SIXP(0,  0,  50, 0,  46, 40, 70, 0,  70, 120, 0,  60, 50, 40, 80, 0,  1,  1,  0,  1,  0,  0,  1),   /* 10 SEQ BASS (SLOT 11) */
-    SIXP(30, 20, 40, 0,  59, 30, 30, 0,  80, 120, 4,  70, 90, 40, 60, 1,  1,  1,  1,  0,  0,  0,  1),   /* 11 UNISON LEAD (SLOT 12) */
+    SIXP(0, 0, 0, 0, 45, 72, 66, 0, 90, 118, 0, 46, 0, 40, 0, 1, 0, 1, 2, 0, 0, 0, 1),   /* 5 PLUCK */
+    SIXP(60, 18, 0, 0, 56, 127, 0, 0, 127, 127, 40, 60, 110, 60, 0, 1, 0, 0, 1, 0, 0, 0, 2),    /* 6 WHISTLE */
+    SIXP(0,  0,  0,  127, 33, 100, 90, 30, 0, 100, 90, 110, 60, 100, 0, 1, 0,  0,  2,  0,  0,  0,  3),    /* 7 WIND */
+    SIXP(0, 0, 0, 0, 48, 46, 70, 0, 70, 112, 0, 40, 20, 30, 64, 1, 0, 1, 1, 0, 0, 0, 1),   /* 8 POLY ARP */
+    SIXP(0, 0, 0, 0, 42, 25, 76, 0, 50, 122, 0, 56, 30, 16, 100, 0, 0, 1, 0, 0, 0, 0, 1),   /* 9 BASS */
+    SIXP(0,  0,  50, 0,  46, 35, 70, 0,  70, 120, 0,  60, 50, 40, 80, 0,  1,  1,  0,  1,  0,  0,  1),   /* 10 SEQ BASS (SLOT 11) */
+    SIXP(30, 20, 40, 0,  59, 25, 30, 0,  80, 120, 4,  70, 90, 40, 60, 1,  1,  1,  1,  0,  0,  0,  1),   /* 11 UNISON LEAD (SLOT 12) */
 };
 /* the arpeggiator a factory sound sets (duo_app.c da_factory_extras): MODE RATE OCT GATE, and the LFO RATE */
 static const uint8_t DUO_ARPX[DUO_NFACTORY][5] = {
@@ -398,6 +416,10 @@ static void hera_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         lc += ((lfo * (int32_t)g[HR_FLFO]) / 127 * HERA_LFO_P16) >> 15;
         lc += midi_bend_q8[tr] * (int32_t)g[HR_FBEND] / 254 * 16 / 256 * 4;   /* (the cutoff twice the bend at 127) */
         lc += (m->cutoff * 55) >> 10;
+        {   /* the resonance lifts the cutoff (measured: its peak rises with it) */
+            int32_t kq = hera_sm[tr][1], ri = kq >> 16, rf = (kq >> 8) & 255;
+            lc += HERA_RSH[ri] + (ri < 127 ? ((HERA_RSH[ri + 1] - HERA_RSH[ri]) * rf) >> 8 : 0);
+        }
         lc = clamp(lc, 0, HERA_FC_MAX16);
     }
     {

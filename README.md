@@ -33,8 +33,8 @@ DCO a voice, the IR3109 four-pole filter, one envelope, a VCA, the global high p
   effects (reverbs, delays, chorus send, a DRIVE per track), the MIXER and master EQ, MIDI and its CC map.
 
 The model's ranges are Roland's published ones (envelope times, LFO rate and delay); everything else (the
-resonance, the HPF, the chorus's depths, the VCA's) is an estimate still to be measured on a real Juno-106 (the DCO's shape
-and levels and the filter's FREQ law are measured from Cherry Audio's DCO-106 meanwhile): `tools/hera_model.py` lists
+HPF, the chorus's depths, the VCA's) is an estimate still to be measured on a real Juno-106 (the DCO's shape and levels and
+the filter's FREQ law and resonance are measured from Cherry Audio's DCO-106 meanwhile): `tools/hera_model.py` lists
 each number and where it comes from. Nothing here has run on a real FM-1 yet.
 
 ## Try it

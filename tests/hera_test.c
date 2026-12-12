@@ -457,20 +457,30 @@ int main(int argc, char **argv)
         }
     }
 
-    {   /* a sound saved before the measured law (format 1) keeps its cutoff; one of format 2 keeps its bytes */
-        uint8_t a[DP_SIZE], b[DP_SIZE];
-        char what[160];
+    {   /* sounds saved before the measured laws keep their cutoffs and resonance: format 1 (v0.1.0, v0.2.0), format 2
+         * (v0.3.0); format 3 keeps its bytes */
+        uint8_t a[DP_SIZE], b[DP_SIZE], c[DP_SIZE];
+        double pa, pb;
+        char what[200];
         memcpy(a, DUO_FACTORY[0], DP_SIZE);
         a[HR_FMT] = 1;
-        a[HR_FREQ] = 26;                                  /* 83 Hz on the old law */
+        a[HR_FREQ] = 26;                                  /* 83 Hz on the first law */
+        a[HR_RES] = 0;
         memcpy(b, a, DP_SIZE);
-        b[HR_FMT] = HERA_FMT;
+        b[HR_FMT] = 2;
+        b[HR_FREQ] = 57;                                  /* 446 Hz, singing (k 4.37 on the old resonance law) */
+        b[HR_RES] = 118;
+        memcpy(c, b, DP_SIZE);
+        c[HR_FMT] = HERA_FMT;
         duo_sanitize(a);
         duo_sanitize(b);
-        snprintf(what, sizeof what, "an old sound's FREQ 26 (83 Hz) -> %u (%.0f Hz), format %u; a current one keeps %u",
-                 a[HR_FREQ], cut_of(a[HR_FREQ]), a[HR_FMT], b[HR_FREQ]);
-        check(what, fabs(1200 * log2(cut_of(a[HR_FREQ]) / (20.0 * pow(2, 10.0 * 26 / 127.0)))) < 50 && a[HR_FMT] == HERA_FMT &&
-                    b[HR_FREQ] == 26);
+        duo_sanitize(c);
+        pa = cut_of(a[HR_FREQ]) * pow(2, HERA_RSH[a[HR_RES]] / 192.0);
+        pb = cut_of(b[HR_FREQ]) * pow(2, HERA_RSH[b[HR_RES]] / 192.0);
+        snprintf(what, sizeof what, "old sounds: format 1 FREQ 26 -> %u (%.0f Hz, was 83); format 2 FREQ 57 RES 118 -> %u %u (%.0f Hz, was %.0f, k %.2f); format 3 kept",
+                 a[HR_FREQ], pa, b[HR_FREQ], b[HR_RES], pb, cut_of(57), HERA_K[b[HR_RES]] / 4096.0);
+        check(what, fabs(1200 * log2(pa / (20.0 * pow(2, 10.0 * 26 / 127.0)))) < 80 && fabs(1200 * log2(pb / cut_of(57))) < 80 &&
+                    HERA_K[b[HR_RES]] >= 4 * 4096 && a[HR_FMT] == HERA_FMT && b[HR_FMT] == HERA_FMT && c[HR_FREQ] == 57 && c[HR_RES] == 118);
     }
 
     /* 3. FREQ's law against the measured cutoffs (tools/hera_model.py VCF_FREQ_HZ: noise through DCO-106 at RES 0) */
@@ -515,9 +525,55 @@ int main(int argc, char **argv)
             check(what, fabs(r_lo) < 2 && fabs(r_c + 12) < 3 && r_o < -20 && r_o2 - r_o < -18);
         }
     }
-    {   /* self-oscillation: RESONANCE 127 sings on the cutoff, KYBD 127 an octave for an octave; 90 does not sing */
-        double f1, f2, a1, a90;
-        char what[200];
+    {   /* RESONANCE against the measurements (tools/hera_model.py RES_*: noise through DCO-106) at 25, 50, 75 %: the bass
+         * it takes, and the response 100 Hz .. 3 kHz re RES 0 against the measured model's (the ladder with the measured k at
+         * the cutoff lifted as measured, at the measured bass), third-octave bands */
+        static const struct { uint8_t v; double bass, cents, k; } R[3] = {{32, -3.73, 16.9, 1.38}, {64, -5.73, 56.2, 2.37},
+                                                                         {95, -7.39, 138.3, 3.20}};
+        static double ref_ps[NF / 2];
+        double b0 = 0, fc = cut_of(64), bin = (double)FS / NF;
+        uint32_t k;
+        for (q = 0; q < 4; q++) {
+            double bass = 0, err = 0, worst = 0, f;
+            int nb = 0;
+            char what[200];
+            base_patch();
+            pv[HR_SAW] = 0;
+            pv[HR_NOISE] = 64;
+            pv[HR_FREQ] = 64;
+            pv[HR_RES] = q ? R[q - 1].v : 0;
+            setup_own(V_MONO);
+            trk_note_on(&trk[0], 60, 100);
+            render(ybuf, SEC(4));
+            spectrum(ybuf + SEC(0.2), SEC(3.8));
+            for (k = (uint32_t)(40 / bin); k <= (uint32_t)(150 / bin); k++)
+                bass += ps[k];
+            bass = 10 * log10(bass);
+            if (!q) {
+                b0 = bass;
+                memcpy(ref_ps, ps, sizeof ref_ps);
+                continue;
+            }
+            for (f = 100; f < 3000; f *= 1.26) {
+                double e = 0, e0 = 0, w0 = f / fc, w1 = f / (fc * pow(2, R[q - 1].cents / 1200)), got, want;
+                for (k = (uint32_t)(f * 0.891 / bin); k <= (uint32_t)(f * 1.122 / bin); k++) {
+                    e += ps[k];
+                    e0 += ref_ps[k];
+                }
+                got = 10 * log10(e / e0);
+                want = R[q - 1].bass + 20 * log10((1 + R[q - 1].k) * cabs(cpow(1 + I * w0, 4)) / cabs(cpow(1 + I * w1, 4) + R[q - 1].k));
+                err += (got - want) * (got - want);
+                worst = fmax(worst, fabs(got - want));
+                nb++;
+            }
+            snprintf(what, sizeof what, "RES %u: the bass %+.1f dB (the measured %+.1f); 100 Hz .. 3 kHz against the measured: rms %.1f dB, worst %.1f",
+                     R[q - 1].v, bass - b0, R[q - 1].bass, sqrt(err / nb), worst);
+            check(what, fabs(bass - b0 - R[q - 1].bass) < 1.0 && sqrt(err / nb) < 1.5);
+        }
+    }
+    {   /* self-oscillation: RESONANCE 127 sings over the cutoff (measured: 236 cents), KYBD 127 an octave for an octave; 90 does not sing */
+        double f1, f2, a1, a90, h2, h3;
+        char what[240];
         base_patch();
         pv[HR_SAW] = 0;
         pv[HR_RES] = 127;
@@ -529,6 +585,8 @@ int main(int argc, char **argv)
         a1 = rms_of(ybuf, SEC(1), SEC(2.5));
         spectrum(ybuf + SEC(0.3), SEC(2.2));
         f1 = peak_hz(50, 15000);
+        h2 = band_db(2 * f1) - band_db(f1);
+        h3 = band_db(3 * f1) - band_db(f1);
         setup_own(V_MONO);
         trk_note_on(&trk[0], 72, 100);
         render(ybuf, SEC(2.5));
@@ -539,9 +597,9 @@ int main(int argc, char **argv)
         trk_note_on(&trk[0], 60, 100);
         render(ybuf, SEC(2.5));
         a90 = rms_of(ybuf, SEC(1), SEC(2.5));
-        snprintf(what, sizeof what, "RES 127 sings: %.0f Hz (the cutoff %.0f), a key an octave up %.0f Hz (x%.3f), level %.0f; RES 90 silent (%.1f)",
-                 f1, cut_of(74), f2, f2 / f1, a1, a90);
-        check(what, fabs(1200 * log2(f1 / cut_of(74))) < 80 && fabs(f2 / f1 - 2) < 0.03 && a1 > 2000 && a90 < 5);
+        snprintf(what, sizeof what, "RES 127 sings: %.0f Hz (the cutoff %.0f), a key an octave up %.0f Hz (x%.3f), level %.0f, 2nd %.0f dB 3rd %.0f dB (the measured -55, -73); RES 90 silent (%.1f)",
+                 f1, cut_of(74) * pow(2, HERA_RSH[127] / 192.0), f2, f2 / f1, a1, h2, h3, a90);
+        check(what, fabs(1200 * log2(f1 / (cut_of(74) * pow(2, HERA_RSH[127] / 192.0)))) < 80 && fabs(f2 / f1 - 2) < 0.03 && a1 > 2000 && a90 < 5);
     }
 
     /* 4. the envelope (VCA ENV, the VCF open): attack to the peak (R 0), release to -60 dB (A 0) */
