@@ -6,7 +6,8 @@
  * (tests/hera_test.c); not yet heard on an FM-1.
  *
  * Signal path:
- *   per voice   DCO (SAW and / or PULSE, the pulse's width by PWM: MANUAL or LFO; SUB an octave down; NOISE) -> mixer
+ *   per voice   DCO (SAW and / or PULSE, each through its shelf (a corner following the note: the measured DCO), the
+ *               pulse's width by PWM: MANUAL or LFO; SUB an octave down; NOISE) -> mixer
  *               -> VCF (the 80017A's IR3109: four one-pole sections, resonance fed back from the fourth, a tanh at the
  *               input) -> VCA (the envelope, or GATE) -> out
  *   per track   (fx.c mix_part, hera_post) HPF (0 bass boost, 1 flat, 2, 3 high pass) -> CHORUS (OFF, I, II: a BBD line,
@@ -127,7 +128,7 @@ static __attribute__((unused)) void hera_from_106(const uint8_t *j, uint8_t *v, 
 static const uint8_t DUO_FACTORY[DUO_NFACTORY][DP_SIZE] = {
     /*   dly dlfo pwm noi frq res env flfo kyb vca  A   D   S   R  sub rng pls saw cho pwmm vcam envp hpf */
     SIXP(0,  0,  0,  0,  52, 20, 58, 0,  80, 100, 8,  60, 70, 36, 0,  1,  0,  1,  1,  0,  0,  0,  1),    /* 0 BRASS */
-    SIXP(70, 12, 60, 0, 70, 8, 0, 0, 60, 84, 72, 80, 110, 76, 0, 1, 1, 1, 2, 0, 0, 0, 2),    /* 1 STRINGS */
+    SIXP(70, 12, 60, 0, 70, 8, 0, 0, 60, 106, 72, 80, 110, 76, 0, 1, 1, 1, 2, 0, 0, 0, 2),    /* 1 STRINGS */
     SIXP(0, 0, 40, 0, 26, 42, 52, 0, 40, 122, 0, 50, 30, 20, 110, 0, 1, 0, 0, 1, 0, 0, 1),   /* 2 SUB BASS */
     SIXP(40, 0, 80, 0, 64, 12, 10, 0, 60, 88, 50, 80, 110, 70, 30, 1, 1, 0, 1, 0, 0, 0, 1),   /* 3 PWM PAD */
     SIXP(0, 0, 60, 0, 78, 0, 0, 0, 80, 80, 0, 0, 127, 18, 90, 1, 1, 0, 1, 1, 1, 0, 0),   /* 4 ORGAN */
@@ -136,8 +137,8 @@ static const uint8_t DUO_FACTORY[DUO_NFACTORY][DP_SIZE] = {
     SIXP(0,  0,  0,  127, 20, 90, 90, 30, 0, 100, 90, 110, 60, 100, 0, 1, 0,  0,  2,  0,  0,  0,  3),    /* 7 WIND */
     SIXP(0, 0, 0, 0, 40, 50, 70, 0, 70, 112, 0, 40, 20, 30, 64, 1, 0, 1, 1, 0, 0, 0, 1),   /* 8 POLY ARP */
     SIXP(0, 0, 0, 0, 30, 30, 76, 0, 50, 122, 0, 56, 30, 16, 100, 0, 0, 1, 0, 0, 0, 0, 1),   /* 9 BASS */
-    SIXP(0,  0,  50, 0,  36, 40, 70, 0,  70, 108, 0,  60, 50, 40, 80, 0,  1,  1,  0,  1,  0,  0,  1),   /* 10 SEQ BASS (SLOT 11) */
-    SIXP(30, 20, 40, 0,  60, 30, 30, 0,  80, 100, 4,  70, 90, 40, 60, 1,  1,  1,  1,  0,  0,  0,  1),   /* 11 UNISON LEAD (SLOT 12) */
+    SIXP(0,  0,  50, 0,  36, 40, 70, 0,  70, 120, 0,  60, 50, 40, 80, 0,  1,  1,  0,  1,  0,  0,  1),   /* 10 SEQ BASS (SLOT 11) */
+    SIXP(30, 20, 40, 0,  60, 30, 30, 0,  80, 120, 4,  70, 90, 40, 60, 1,  1,  1,  1,  0,  0,  0,  1),   /* 11 UNISON LEAD (SLOT 12) */
 };
 /* the arpeggiator a factory sound sets (duo_app.c da_factory_extras): MODE RATE OCT GATE, and the LFO RATE */
 static const uint8_t DUO_ARPX[DUO_NFACTORY][5] = {
@@ -233,7 +234,7 @@ static void hera_block(track_t *t)
 /* ----------------------------------------------------------------- voice --- */
 /* Voice state: ph[0] the DCO's phase, ph[1] the sub's flip-flop (bit 0); s[0..3] the VCF's sections (signal x 256), s[4]
  * the envelope (stage << 24 | level Q23: 0 off, 1 attack, 2 decay / sustain, 3 release), s[5] the VCA's level at the
- * last block's end (Q15). HERA owns its loudness (engine_t.ownenv): the voice ends when the VCA has closed. */
+ * last block's end (Q15), s[6] and s[7] the saw's and the pulse's shelves (their low passes, signal). HERA owns its loudness (engine_t.ownenv): the voice ends when the VCA has closed. */
 #define DUO_LVL(sv) ((sv) & 0xFFFFFF)
 #define DUO_STG(sv) ((uint32_t)(sv) >> 24)
 #define HERA_PEAK (1 << 23)
@@ -247,7 +248,7 @@ static void hera_note_on(track_t *t, voice_t *v)
     if (!any)
         hera_fade[tr] = 0;
     if (!DUO_STG(v->s[4]) && !DUO_LVL(v->s[4]) && !v->s[5]) {   /* from silence: the VCF from rest */
-        v->s[0] = v->s[1] = v->s[2] = v->s[3] = 0;
+        v->s[0] = v->s[1] = v->s[2] = v->s[3] = v->s[6] = v->s[7] = 0;
         v->ph[1] = 0;
         if ((duo_eff[tr].ok ? duo_eff[tr].p : duo_cur(tr, t->p[P_E7]))[HR_RES] >= 100u)   /* it will sing: a nudge to start from */
             v->s[0] = (noise32(&hera_nst[tr]) & 0x80000000u) ? 200 * 256 : -200 * 256;
@@ -317,8 +318,8 @@ static void hera_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     uint32_t tr = (uint32_t)(t - trk) % NTRK, i, vi = (uint32_t)(v - t->v) % NVOICE;
     const uint8_t *g = duo_eff[tr].p;
     int32_t mix[CTL], yb[CTL];
-    int32_t env, lfo = hera_lfo[tr], amp0 = v->s[5], amp1, lc, gs, gp, gsub, gn;
-    uint32_t inc, pw, ph = v->ph[0], sub = v->ph[1] & 1u;
+    int32_t env, lfo = hera_lfo[tr], amp0 = v->s[5], amp1, lc, gs, gp, gsub, gn, dp, lv, ss = v->s[6], sp = v->s[7];
+    uint32_t inc, pw, ph = v->ph[0], sub = v->ph[1] & 1u, gss, gsp;
     int32_t s0 = v->s[0], s1 = v->s[1], s2 = v->s[2], s3 = v->s[3];
     int acc = v->vel >= DUO_ACC_VEL;
     if (n > CTL)
@@ -329,17 +330,25 @@ static void hera_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     {
         int32_t dl = (int32_t)g[HR_DLFO] * g[HR_DLFO], vib = (int32_t)(((int64_t)lfo * dl) >> 15) * 192 / 16129;
         int32_t ct = ((int32_t)g[HR_TUNE] - 64) * 100 / 64 + (HERA_SPREAD ? HERA_DETUNE[vi] : 0);
-        inc = cents_inc(clamp(m->pitch16 + ((int32_t)g[HR_RANGE] - 1) * 192 + vib, 0, 2047), ct, m->fine);
+        dp = clamp(m->pitch16 + ((int32_t)g[HR_RANGE] - 1) * 192 + vib, 0, 2047);
+        inc = cents_inc(dp, ct, m->fine);
     }
     /* the pulse's width: 50 % at 0, 2 % at 127 (a phase: the share of the cycle it is high); LFO mode: PWM the LFO's depth */
     {
         int32_t x = (int32_t)g[HR_PWM] * 258;                     /* Q15 */
         if (!g[HR_PWMM])
             x = mulq15(x, (lfo + 32768) >> 1);
-        pw = 0x80000000u - (uint32_t)(((int64_t)x * 0x7AE147AEu) >> 15);   /* (0.48 of the cycle at full) */
+        pw = HERA_PW0 - (uint32_t)(((int64_t)x * HERA_PW_SPAN) >> 15);
     }
-    gs = g[HR_SAW] ? 16384 : 0;
-    gp = g[HR_PULSE] ? 16384 : 0;
+    /* the levels (measured: tools/hera_model.py), the DCO's fall up the keyboard on them; each wave's shelf, its corner
+     * following the note (its G: once a block) */
+    lv = HERA_DCO_LVL[dp >> 4];
+    gs = g[HR_SAW] ? (g[HR_PULSE] ? HERA_GS_MIX : HERA_GS_SOLO) : 0;
+    gp = g[HR_PULSE] ? (g[HR_SAW] ? HERA_GP_MIX : HERA_GP_SOLO) : 0;
+    gs = (gs * lv) >> 14;
+    gp = (gp * lv) >> 14;
+    gss = HERA_SHG_SAW[dp >> 4];
+    gsp = HERA_SHG_PUL[dp >> 4];
     gsub = (int32_t)g[HR_SUB] * 129;                              /* (0.5 at 127) */
     gn = (int32_t)g[HR_NOISE] * 103;                              /* (0.4 at 127) */
 
@@ -350,10 +359,18 @@ static void hera_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         if (ph < p0)
             sub ^= 1u;                                            /* the sub flips at the saw's reset */
         sw = osc_saw(ph, inc);
-        if (gs)
-            x += (sw * gs) >> 15;
-        if (gp)
-            x += ((sw - osc_saw(ph + pw, inc)) * gp) >> 15;      /* the saw against a threshold: a pulse, no DC */
+        if (gs) {
+            /* the shelf: a + (1 - a) x a one-pole low pass (TPT) */
+            int32_t vv = hera_mulr(sw - ss, gss), lp = vv + ss;
+            ss = lp + vv;
+            x += ((lp + (((sw - lp) * HERA_SH_SAW_A) >> 13)) * gs) >> 15;
+        }
+        if (gp) {
+            int32_t pu = sw - osc_saw(ph + pw, inc);             /* the saw against a threshold: a pulse, no DC */
+            int32_t vv = hera_mulr(pu - sp, gsp), lp = vv + sp;
+            sp = lp + vv;
+            x += ((lp + (((pu - lp) * HERA_SH_PUL_A) >> 13)) * gp) >> 15;
+        }
         if (gsub) {
             uint32_t sp = (sub << 31) | (ph >> 1), si = inc >> 1;
             x += ((osc_saw(sp, si) - osc_saw(sp + 0x80000000u, si)) * gsub) >> 15;
@@ -361,6 +378,9 @@ static void hera_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         x += gn ? (hera_nbuf[tr][i] * gn) >> 15 : hera_nbuf[tr][i] >> 13;   /* (no NOISE: the hiss, +-4, lets RES sing) */
         mix[i] = x;
     }
+#ifdef HERA_DCO_TAP
+    HERA_DCO_TAP(mix, n);                                         /* (tests/hera_test.c: the DCO before the VCF) */
+#endif
 
     /* the VCF's cutoff (MIDI x 16): FREQ, ENV (+/-), KYBD (1:1 at 127, from middle C), VCF LFO, the bender, the host's routings */
     {
@@ -436,6 +456,8 @@ static void hera_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         out[i] += (voice_amp((yb[i] * a) >> 15, m, i) * 45) >> 5;   /* (a voice 3 dB under DUO's: six of them) */
     }
     v->s[5] = amp1;
+    v->s[6] = ss;
+    v->s[7] = sp;
     v->ph[0] = ph;
     v->ph[1] = sub;
     v->s[0] = s0;

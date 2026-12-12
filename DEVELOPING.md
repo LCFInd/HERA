@@ -72,9 +72,21 @@ hardware profile.
 
 `firmware/src/eng_hera.c`. Per voice: the DCO (dsp.c's band-limited `osc_saw`; the pulse is the saw minus the saw shifted by
 the width, so it is band-limited and has no DC; the sub is a square at half the rate whose phase is the saw's with a
-flip-flop on top, so it flips at the saw's reset; noise is the track's one source), the mixer (SAW and PULSE 0.5 each, SUB up
-to 0.5, NOISE up to 0.4; with no NOISE a hiss at -78 dB lets the filter sing), the VCF, the VCA. Per track, `hera_post`: the
-HPF and the chorus.
+flip-flop on top, so it flips at the saw's reset; noise is the track's one source), the mixer (SUB up to 0.5, NOISE up to
+0.4; with no NOISE a hiss at -78 dB lets the filter sing), the VCF, the VCA. Per track, `hera_post`: the HPF and the chorus.
+
+**The DCO's shape and levels are measured** (December 2026), from the owner's recordings of Cherry Audio's DCO-106 (a software
+Juno-106 the owner compared with real ones), C1 .. C5 with the VCF open: `tools/hera_dco_fit.py SAW.wav PULSE.wav MIX.wav`
+prints the numbers `tools/hera_model.py` takes. Each wave goes through a shelf whose corner follows the note (a TPT one-pole,
+its G from `HERA_SHG_SAW` / `HERA_SHG_PUL` by the DCO's note, once a block; the voice's `s[6]`, `s[7]`): the saw's highs
+-6.6 dB above 2.14 x the note, the pulse's -8.8 dB above 3.07 x. The levels (`HERA_GS_*`, `HERA_GP_*`): SAW alone, PULSE alone
+and both on are three different balances (both on is not the sum: the saw 4 dB over the pulse), scaled so that SAW alone
+is as loud as before. The DCO falls 0.94 dB an octave up (`HERA_DCO_LVL`, 0 dB at middle C), and PWM 0 is a 50.84 % pulse.
+`hera_test` checks all of this at the mixer, before the VCF (the test's `HERA_DCO_TAP`: nothing in the firmware): the VCF's
+input tanh is an estimate, and squeezes the louder SAW + PULSE a little (DCO-106 stays linear there: a thing to measure).
+With both waves on the three factory sounds that use them (STRINGS, SEQ BASS, UNISON LEAD) were 2 to 4 dB quieter: their
+VCA LEVEL went up to match (84 -> 106, 108 -> 120, 100 -> 120). Sounds saved before v0.2.0 with both waves on play quieter by
+as much (their bytes mean the same; the DCO changed).
 
 **The VCF** (the IR3109): four TPT one-poles (G = g / (1 + g), g = tan(pi fc / FS): `HERA_G`, a MIDI note a row, sixteenths
 between), the fourth's output fed back by k (`HERA_K`, k = 4 sings) and solved without a delay in the loop (the output predicted
@@ -105,8 +117,9 @@ against 58 ns a voice-sample), so six voices are about 1.35 x DUO's two-voice PO
 specifications give the panel's ranges: ATTACK 1.5 ms .. 3 s, DECAY and RELEASE 1.5 ms .. 12 s, LFO RATE 0.1 .. 30 Hz (HERA uses
 the track's LFO, 0.05 .. 40 Hz), DELAY 0 .. 3 s, KYBD 0 .. 100 %, the HPF's four positions, the chorus's OFF / I / II. The rest
 are estimates: the sliders' laws, the cutoff's span (20 Hz .. 20 kHz), ENV's and LFO's depths, the resonance's k, the VCA's
-range; the HPF's corners, the chorus's centre, depths and rates, the PWM's range and the voices' spread are the figures of
-kayrock's KR-106 model.
+range; the HPF's corners, the chorus's centre, depths and rates, the PWM's span and the voices' spread are the figures of
+kayrock's KR-106 model. The DCO's shape, its levels, its fall up the keyboard and PWM 0's width are measured from Cherry
+Audio's DCO-106 (above): a real Juno-106's replace them.
 
 **To calibrate against a real Juno-106**: measure the cutoff at several FREQ positions (RES high enough to sing, KYBD 0),
 where RES starts to sing at a low, middle and high cutoff, the envelope's times at a few slider positions, the HPF's response

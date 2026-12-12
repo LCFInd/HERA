@@ -2,8 +2,8 @@
  * HERA (firmware/src/eng_hera.c) on the host through hostsim.c, against tools/hera_model.py's numbers.
  *   build/host/hera_test [WAVDIR]
  * 1. every factory patch plays a phrase of chords: audible, bounded, every voice free after its release; WAVDIR a render each.
- * 2. the DCO: pitch, RANGE (16' 8' 4'), the sub an octave down, the pulse's width (MANUAL 50 % .. 2 %, LFO moving it),
- *    the saw band-limited (little energy off the harmonic grid at a high note).
+ * 2. the DCO: pitch, RANGE (16' 8' 4'), the sub an octave down, the pulse's width (MANUAL 50.84 % .. 2.84 %, LFO moving
+ *    it), the measured shapes (each wave's shelf), levels (the mix, the fall up the keyboard), the saw band-limited (little energy off the harmonic grid at a high note).
  * 3. the VCF: the response on noise against the model (-12 dB at the cutoff, 24 dB an octave above), FREQ's law, KYBD
  *    tracking 1:1, self-oscillation at RESONANCE 127 on the cutoff's pitch, none at 90.
  * 4. the envelope: the attack's and the release's times at 0 / 64 / 127 against the model; GATE mode.
@@ -11,10 +11,18 @@
  * 6. the HPF's four positions and the chorus (I and II: stereo, their LFO rates).
  * 7. stress: random patches, keys and bends stay bounded and end silent (run it under ASan / UBSan too). */
 #define HERA_SPREAD 0
+#include <stdint.h>
+/* the DCO before the VCF (eng_hera.c's tap): one voice's mixer, while dco_on */
+#define DCO_MAX 132300u
+static double dco_tap[DCO_MAX];
+static uint32_t dco_n;
+static int dco_on;
+#define HERA_DCO_TAP(b, n) do { uint32_t i_; for (i_ = 0; dco_on && i_ < (n) && dco_n < DCO_MAX; i_++) dco_tap[dco_n++] = (b)[i_]; } while (0)
 #define main hostsim_main
 #include "hostsim.c"
 #undef main
 #include <ctype.h>
+#include <complex.h>
 
 static int bad;
 static void check(const char *what, int ok)
@@ -336,12 +344,12 @@ int main(int argc, char **argv)
         snprintf(what, sizeof what, "SUB: %.2f Hz (%.2f), a square: 2nd harmonic %.1f dB, 3rd %.1f dB under the 1st", f, fs0, h1 - h2, h1 - h3);
         check(what, fabs(1200 * log2(f / fs0)) < 1 && h1 - h2 > 40 && fabs(h1 - h3 - 9.5) < 2);
     }
-    {   /* the pulse's width: MANUAL 0 = 50 %, 64 ~ 26 %, 127 = 2 % */
+    {   /* the pulse's width: MANUAL 0 = 50.84 % (the measured DCO), 64 ~ 27 %, 127 = 2.84 % (from its harmonics: d and 1 - d alike) */
         static const uint8_t PW[3] = {0, 64, 127};
-        static const double WANT[3] = {0.5, 0.5 - 0.48 * 64 / 127.0, 0.02};
+        static const double WANT[3] = {0.5084, 0.5084 - 0.48 * 64 / 127.0, 0.5084 - 0.48};
         for (q = 0; q < 3; q++) {
-            double hi = 0, lo = 1e30, top = -1e30, mid, duty;
-            uint32_t a = SEC(0.3), b = SEC(1.3);
+            double duty, r21, hs;
+            uint32_t a = SEC(0.3), b = SEC(2.3);
             char what[128];
             base_patch();
             pv[HR_SAW] = 0;
@@ -352,18 +360,78 @@ int main(int argc, char **argv)
             setup_own(V_MONO);
             trk_note_on(&trk[0], 36, 100);
             render(ybuf, b);
-            for (i = a; i < b; i++) {
-                lo = fmin(lo, ybuf[i]);
-                top = fmax(top, ybuf[i]);
-            }
-            mid = (lo + top) / 2;
-            for (i = a; i < b; i++)
-                hi += ybuf[i] > mid;
-            duty = hi / (b - a);
-            duty = duty > 0.5 ? 1 - duty : duty;
+            /* from the 2nd harmonic against the 1st (a pulse of width d: |cos(pi d)|), the pulse's shelf taken out */
+            spectrum(ybuf + a, b - a);
+            hs = cabs(0.364 + 0.636 / (1 + I * 2 / 3.07)) / cabs(0.364 + 0.636 / (1 + I / 3.07));
+            r21 = pow(10, (band_db(2 * hz_of(24)) - band_db(hz_of(24))) / 20) / hs;
+            duty = acos(fmin(1, r21)) / M_PI;
             snprintf(what, sizeof what, "PULSE, PWM MANUAL %u: width %.3f (%.3f)", PW[q], duty, WANT[q]);
-            check(what, fabs(duty - WANT[q]) < 0.01);
+            check(what, fabs(duty - (WANT[q] < 0.5 ? WANT[q] : 1 - WANT[q])) < 0.01);
         }
+    }
+    {   /* the measured DCO (tools/hera_model.py), at the mixer (before the VCF: its input's tanh is an estimate): each
+         * wave's shelf against the model at harmonics 2 .. 9 over three octaves, the level's fall up the keyboard, the
+         * mix's weights */
+        static const uint8_t NT[3] = {36, 48, 60};
+        static const struct { const char *nm; double a, r; int saw, odd, h[3]; } W[2] = {
+            {"SAW", 0.468, 2.14, 1, 0, {2, 3, 6}}, {"PULSE", 0.364, 3.07, 0, 1, {3, 5, 9}}};
+        static double sv[66150], pvv[66150];   /* (SEC(1.5)) */
+        double f36 = 0, f60 = 0, ss_ = 0, pp = 0, sp_ = 0, ms = 0, mp = 0, det, ws, wp;
+        uint32_t w;
+        char what[200];
+        for (w = 0; w < 2; w++)
+            for (q = 0; q < 3; q++) {
+                double f0 = hz_of(NT[q]), h1, worst = 0, d[3];
+                uint32_t k;
+                base_patch();
+                pv[HR_SAW] = (uint8_t)W[w].saw;
+                pv[HR_PULSE] = (uint8_t)!W[w].saw;
+                setup_own(V_MONO);
+                trk_note_on(&trk[0], NT[q], 100);
+                dco_n = 0;
+                dco_on = 1;
+                render(ybuf, SEC(2.5));
+                dco_on = 0;
+                spectrum(dco_tap + SEC(0.2), SEC(2.2));
+                h1 = band_db(f0);
+                for (k = 0; k < 3; k++) {
+                    int n = W[w].h[k];
+                    double hm = cabs(W[w].a + (1 - W[w].a) / (1 + I * n / W[w].r)) / cabs(W[w].a + (1 - W[w].a) / (1 + I / W[w].r));
+                    d[k] = band_db(n * f0) - h1 + 20 * log10(n) - 20 * log10(hm);
+                    worst = fmax(worst, fabs(d[k]));
+                }
+                if (W[w].saw && NT[q] == 36)
+                    f36 = h1;
+                if (W[w].saw && NT[q] == 60)
+                    f60 = h1;
+                snprintf(what, sizeof what, "DCO %s at %.0f Hz: harmonics %d %d %d against the measured shelf: %+.2f %+.2f %+.2f dB",
+                         W[w].nm, f0, W[w].h[0], W[w].h[1], W[w].h[2], d[0], d[1], d[2]);
+                check(what, worst < 1.0);
+            }
+        snprintf(what, sizeof what, "DCO level: C2 %.2f dB over C4 (the measured %.2f)", f36 - f60, 2 * 0.94);
+        check(what, fabs(f36 - f60 - 2 * 0.94) < 0.3);
+        /* SAW + PULSE as a x SAW alone + b x PULSE alone (the same start: the same phases), as the recordings were */
+        for (w = 0; w < 3; w++) {
+            base_patch();
+            pv[HR_SAW] = w != 1;
+            pv[HR_PULSE] = w != 0;
+            setup_own(V_MONO);
+            trk_note_on(&trk[0], 48, 100);
+            dco_n = 0;
+            dco_on = 1;
+            render(ybuf, SEC(1.5));
+            dco_on = 0;
+            memcpy(w == 0 ? sv : w == 1 ? pvv : ybuf, dco_tap, sizeof sv);
+        }
+        for (i = SEC(0.2); i < SEC(1.5); i++) {
+            ss_ += sv[i] * sv[i]; pp += pvv[i] * pvv[i]; sp_ += sv[i] * pvv[i];
+            ms += ybuf[i] * sv[i]; mp += ybuf[i] * pvv[i];
+        }
+        det = ss_ * pp - sp_ * sp_;
+        ws = (ms * pp - mp * sp_) / det;
+        wp = (mp * ss_ - ms * sp_) / det;
+        snprintf(what, sizeof what, "DCO mix: SAW + PULSE = %.3f x SAW + %.3f x PULSE (the measured 0.645, 0.510)", ws, wp);
+        check(what, fabs(ws - 0.515 / 0.799) < 0.02 && fabs(wp - 0.326 / 0.639) < 0.02);
     }
     {   /* the saw band-limited at a high note */
         double db;

@@ -12,7 +12,9 @@ DCO a voice, the IR3109 four-pole filter, one envelope, a VCA, the global high p
 ## What HERA has
 
 - **Six voices** (POLY), or MONO, or **UNISON** (every voice on one key, the 106's POLY 1 + 2).
-- **DCO**: SAW and PULSE (on / off each, summed), PWM by hand (MAN: 50 % down to 2 %) or by the LFO, SUB (a square an
+- **DCO**: SAW and PULSE (on / off each, mixed), their shape and levels measured from a Juno-106 emulation the owner
+  checked against real ones (each wave's highs a few dB down, the corner following the note), PWM by hand (MAN: 51 % down
+  to 3 %) or by the LFO, SUB (a square an
   octave down, in phase with the saw), NOISE, RANGE 16' / 8' / 4'. Band-limited (polyBLEP); each voice a few cents off,
   as six real voices are.
 - **VCF**: a model of the 80017A's IR3109, four one-pole sections with resonance up to self-oscillation, solved without
@@ -31,7 +33,8 @@ DCO a voice, the IR3109 four-pole filter, one envelope, a VCA, the global high p
   effects (reverbs, delays, chorus send, a DRIVE per track), the MIXER and master EQ, MIDI and its CC map.
 
 The model's ranges are Roland's published ones (envelope times, LFO rate and delay); everything else (the filter's law, the
-HPF, the chorus's depths, the VCA's) is an estimate still to be measured on a real Juno-106: `tools/hera_model.py` lists
+HPF, the chorus's depths, the VCA's) is an estimate still to be measured on a real Juno-106 (the DCO's shape and levels
+are measured from Cherry Audio's DCO-106 meanwhile): `tools/hera_model.py` lists
 each number and where it comes from. Nothing here has run on a real FM-1 yet.
 
 ## Try it

@@ -32,7 +32,8 @@ defines them for HERA's patch, so the storage, the projects, the sequencer and t
 2. Every block (32 samples) `hera_block` takes the patch the track plays, glides FREQ and RES, moves the DELAY's fade and
    reads the track's LFO (a triangle).
 3. **`hera_render`** per voice: the envelope (once a block), the DCO's pitch (RANGE, LFO, TUNE, the voice's few cents), the
-   pulse's width; per sample SAW, PULSE (the saw against a threshold), SUB (flipped at the saw's reset), NOISE; the cutoff
+   pulse's width; per sample SAW, PULSE (the saw against a threshold), each through its shelf (a corner following the note:
+   the measured DCO), SUB (flipped at the saw's reset), NOISE; the cutoff
    (FREQ, ENV +/-, KYBD, LFO, the bender); the IR3109 (four TPT one-poles, the feedback solved without a delay, a tanh at
    the input); the VCA (ENV or GATE, LEVEL).
 4. `fx.c mix_part`: the track's sum through DRIVE, then **`hera_post`**: the HPF and the chorus (stereo), then the level, pan
