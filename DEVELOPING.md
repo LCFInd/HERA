@@ -118,9 +118,23 @@ from the states: y4 = G^4 u + G^3 (1 - G) s0 + G^2 (1 - G) s1 + G (1 - G) s2 + (
 (`softclip`) at the input holds the self-oscillation. 32-bit per sample (the states are the signal x 256, `hera_mulr`); the
 coefficients once a block. The passband's fall with k is made up by half (`HERA_KIN`).
 
-**The envelope** (`hera_env`, once a block): a straight attack (`HERA_ENVA`), the decay toward SUSTAIN and the release to 0
-exponential (`HERA_ENVD`: -60 dB at the slider's time), stage and level in `v->s[4]`, as DUO's. The VCA ramps across the block.
-The voice ends when its VCA has closed (`engine_t.ownenv`, `hera_done`).
+**The envelope** (`hera_env`, once a block) is measured (v0.5.0) from the owner's recordings of DCO-106 (`tools/hera_env_fit.py
+ATTACK.wav DECAY.wav RELEASE.wav SUSTAIN.wav`: a C6 saw, the filter open, each slider at 0 25 50 75 100 %). The attack is a
+phase that rises in a straight line (`HERA_ENVA`, the whole attack 1.6 ms .. 3.46 s) and its level that phase on a curve,
+(t / T)^1.49 (`HERA_ENVAP`). The decay and the release are one measured curve (`HERA_ENVG`, `hera_g`: the way left at a time,
+re its -20 dB time; -6 / -20 / -40 / -60 dB at 0.343 / 1 / 1.72 / 2.24 of it, ending at -72 dB), its time a block by the
+slider (`HERA_ENVDU`, `HERA_ENVRU`: the two differ only at 0, 2.5 ms and 46 ms to -20 dB): the decay over the way from the
+peak to SUSTAIN (the whole curve over the gap, as the SUSTAIN recording shows), the release from the level let go to 0.
+SUSTAIN is linear, 0.937 of the peak at 127 (`HERA_SUSK`). The state: `v->s[4]` the stage and the level (in the release, the
+level it started from), `v->ph[2]` the place in the stage (the attack's phase, Q24; the time on the curve, Q22): the level
+is always read off the curve, so a long tail does not lose its small steps. A key struck again attacks from where the
+envelope is: `hera_note_on` marks the stage (0x81) and `hera_env` finds the attack's phase for that level (`HERA_ENVAI`)
+on the next block (the host puts `ph[2]` back after a retrigger's `note_on`). The VCA ramps across the block. The voice
+ends when its VCA has closed (`engine_t.ownenv`, `hera_done`). The ENV page draws the same curves (`HERA_ENVSA`,
+`HERA_ENVSD`, release on its own row of `HERA_ENVW` / `HERA_ENVMS4`) and places the playhead from `ph[2]`. Patch format 4:
+a sound of format 1 .. 3 keeps its times (`HERA_A_V3`: ATTACK's whole time; `HERA_D_V3`, `HERA_R_V3`: the time to -40 dB);
+the factory sounds moved the same way. RELEASE 0 is itself a 46 ms fade (DCO-106's), so the old short releases land on 0.
+`duo_seq_test`'s ACCENT check sets HERA's own DECAY and FREQ (DUO's P_E4 is not HERA's).
 
 **The LFO**: the track's (RATE = `P_LRATE`, so CLOCK LFO clocks the sequencer), a triangle, times the DELAY's fade
 (`hera_fade`, reset in `hera_note_on` when no other key is held, risen by `HERA_LFOD` a block).
@@ -138,12 +152,12 @@ against 58 ns a voice-sample), so six voices are about 1.35 x DUO's two-voice PO
 ## 5. The model and its numbers
 
 `tools/hera_model.py` writes `eng_hera_tables.h`; its header says where each number comes from. Roland's published
-specifications give the panel's ranges: ATTACK 1.5 ms .. 3 s, DECAY and RELEASE 1.5 ms .. 12 s, LFO RATE 0.1 .. 30 Hz (HERA uses
-the track's LFO, 0.05 .. 40 Hz), DELAY 0 .. 3 s, KYBD 0 .. 100 %, the HPF's four positions, the chorus's OFF / I / II. The rest
-are estimates: the sliders' laws (FREQ's and RESONANCE's are measured: above), ENV's and LFO's depths, the VCA's
-range; the HPF's corners, the chorus's centre, depths and rates, the PWM's span and the voices' spread are the figures of
-kayrock's KR-106 model. The DCO's shape, its levels, its fall up the keyboard, PWM 0's width, FREQ's law and the resonance are measured
-from Cherry Audio's DCO-106 (above): a real Juno-106's replace them.
+specifications give the panel's ranges: LFO RATE 0.1 .. 30 Hz (HERA uses the track's LFO, 0.05 .. 40 Hz), DELAY 0 .. 3 s,
+KYBD 0 .. 100 %, the HPF's four positions, the chorus's OFF / I / II (ATTACK 1.5 ms .. 3 s, DECAY and RELEASE 1.5 ms .. 12 s:
+the measured envelope runs longer, to 3.46 s and about 37 s to -60 dB). The rest are estimates: ENV's and LFO's depths, the
+VCA's range; the HPF's corners, the chorus's centre, depths and rates, the PWM's span and the voices' spread are the figures of
+kayrock's KR-106 model. The DCO's shape, its levels, its fall up the keyboard, PWM 0's width, FREQ's law, the resonance and
+the envelope are measured from Cherry Audio's DCO-106 (above): a real Juno-106's replace them.
 
 **To calibrate against a real Juno-106**: measure the cutoff at several FREQ positions (RES high enough to sing, KYBD 0),
 where RES starts to sing at a low, middle and high cutoff, the envelope's times at a few slider positions, the HPF's response

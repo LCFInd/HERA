@@ -59,10 +59,10 @@ enum {                                  /* the patch's bytes: the 106's sliders 
     HR_TUNE,                            /* 64 = A 440, +-100 cents */
     HR_FBEND,                           /* the bender's depth into the VCF (the 106's BEND SENS VCF) */
     DP_DTYPE, DP_DTONE, DP_DOUT,        /* the DRIVE's TYPE (0 SOFT, 1 TUBE, 2 DIST), TONE, OUTPUT (64 = x1): fx.c track_dist, as DUO's */
-    HR_FMT,                             /* the patch's format: 3 (1: v0.1.0, v0.2.0; 2: v0.3.0: hera_migrate) */
+    HR_FMT,                             /* the patch's format: 4 (1: v0.1.0, v0.2.0; 2: v0.3.0; 3: v0.4.0: duo_sanitize) */
     DP_NUM
 };
-#define HERA_FMT 3u
+#define HERA_FMT 4u
 
 static uint8_t duo_patch[NTRK][DP_SIZE];          /* the tracks' own patches (main loop writes, then duo_pgen) */
 static volatile uint8_t duo_pgen[NTRK];
@@ -110,6 +110,11 @@ static void duo_sanitize(uint8_t *v)
     uint32_t i;
     if (v[HR_FMT] == 1u || v[HR_FMT] == 2u)
         hera_migrate(v);
+    if (v[HR_FMT] >= 1u && v[HR_FMT] <= 3u) {             /* (up to v0.4.0: the envelope's old laws) the same times */
+        v[HR_A] = HERA_A_V3[v[HR_A] & 127u];
+        v[HR_D] = HERA_D_V3[v[HR_D] & 127u];
+        v[HR_R] = HERA_R_V3[v[HR_R] & 127u];
+    }
     v[HR_FMT] = HERA_FMT;
     for (i = 0; i < DP_SIZE; i++)
         v[i] = i < DP_NUM ? (uint8_t)(v[i] > duo_max(i) ? duo_max(i) : v[i]) : 0;
@@ -147,18 +152,18 @@ static __attribute__((unused)) void hera_from_106(const uint8_t *j, uint8_t *v, 
      0, 64, 64, HERA_FMT}
 static const uint8_t DUO_FACTORY[DUO_NFACTORY][DP_SIZE] = {
     /*   dly dlfo pwm noi frq res env flfo kyb vca  A   D   S   R  sub rng pls saw cho pwmm vcam envp hpf */
-    SIXP(0,  0,  0,  0,  54, 16, 58, 0,  80, 100, 8,  60, 70, 36, 0,  1,  0,  1,  1,  0,  0,  0,  1),    /* 0 BRASS */
-    SIXP(70, 12, 60, 0, 66, 7, 0, 0, 60, 106, 72, 80, 110, 76, 0, 1, 1, 1, 2, 0, 0, 0, 2),    /* 1 STRINGS */
-    SIXP(0, 0, 40, 0, 40, 37, 52, 0, 40, 122, 0, 50, 30, 20, 110, 0, 1, 0, 0, 1, 0, 0, 1),   /* 2 SUB BASS */
-    SIXP(40, 0, 80, 0, 61, 10, 10, 0, 60, 88, 50, 80, 110, 70, 30, 1, 1, 0, 1, 0, 0, 0, 1),   /* 3 PWM PAD */
-    SIXP(0, 0, 60, 0, 72, 0, 0, 0, 80, 80, 0, 0, 127, 18, 90, 1, 1, 0, 1, 1, 1, 0, 0),   /* 4 ORGAN */
-    SIXP(0, 0, 0, 0, 45, 72, 66, 0, 90, 118, 0, 46, 0, 40, 0, 1, 0, 1, 2, 0, 0, 0, 1),   /* 5 PLUCK */
-    SIXP(60, 18, 0, 0, 56, 127, 0, 0, 127, 127, 40, 60, 110, 60, 0, 1, 0, 0, 1, 0, 0, 0, 2),    /* 6 WHISTLE */
-    SIXP(0,  0,  0,  127, 33, 100, 90, 30, 0, 100, 90, 110, 60, 100, 0, 1, 0,  0,  2,  0,  0,  0,  3),    /* 7 WIND */
-    SIXP(0, 0, 0, 0, 48, 46, 70, 0, 70, 112, 0, 40, 20, 30, 64, 1, 0, 1, 1, 0, 0, 0, 1),   /* 8 POLY ARP */
-    SIXP(0, 0, 0, 0, 42, 25, 76, 0, 50, 122, 0, 56, 30, 16, 100, 0, 0, 1, 0, 0, 0, 0, 1),   /* 9 BASS */
-    SIXP(0,  0,  50, 0,  46, 35, 70, 0,  70, 120, 0,  60, 50, 40, 80, 0,  1,  1,  0,  1,  0,  0,  1),   /* 10 SEQ BASS (SLOT 11) */
-    SIXP(30, 20, 40, 0,  59, 25, 30, 0,  80, 120, 4,  70, 90, 40, 60, 1,  1,  1,  1,  0,  0,  0,  1),   /* 11 UNISON LEAD (SLOT 12) */
+    SIXP(0,  0,  0,  0,  54, 16, 58, 0,  80, 100, 4,  20, 70, 0, 0,  1,  0,  1,  1,  0,  0,  0,  1),    /* 0 BRASS */
+    SIXP(70, 12, 60, 0, 66, 7, 0, 0, 60, 106, 46, 33, 110, 28, 0, 1, 1, 1, 2, 0, 0, 0, 2),    /* 1 STRINGS */
+    SIXP(0, 0, 40, 0, 40, 37, 52, 0, 40, 122, 0, 15, 30, 0, 110, 0, 1, 0, 0, 1, 0, 0, 1),   /* 2 SUB BASS */
+    SIXP(40, 0, 80, 0, 61, 10, 10, 0, 60, 88, 30, 33, 110, 17, 30, 1, 1, 0, 1, 0, 0, 0, 1),   /* 3 PWM PAD */
+    SIXP(0, 0, 60, 0, 72, 0, 0, 0, 80, 80, 0, 0, 127, 0, 90, 1, 1, 0, 1, 1, 1, 0, 0),   /* 4 ORGAN */
+    SIXP(0, 0, 0, 0, 45, 72, 66, 0, 90, 118, 0, 13, 0, 0, 0, 1, 0, 1, 2, 0, 0, 0, 1),   /* 5 PLUCK */
+    SIXP(60, 18, 0, 0, 56, 127, 0, 0, 127, 127, 24, 20, 110, 0, 0, 1, 0, 0, 1, 0, 0, 0, 2),    /* 6 WHISTLE */
+    SIXP(0,  0,  0,  127, 33, 100, 90, 30, 0, 100, 62, 60, 60, 52, 0, 1, 0,  0,  2,  0,  0,  0,  3),    /* 7 WIND */
+    SIXP(0, 0, 0, 0, 48, 46, 70, 0, 70, 112, 0, 10, 20, 0, 64, 1, 0, 1, 1, 0, 0, 0, 1),   /* 8 POLY ARP */
+    SIXP(0, 0, 0, 0, 42, 25, 76, 0, 50, 122, 0, 18, 30, 0, 100, 0, 0, 1, 0, 0, 0, 0, 1),   /* 9 BASS */
+    SIXP(0,  0,  50, 0,  46, 35, 70, 0,  70, 120, 0,  20, 50, 0, 80, 0,  1,  1,  0,  1,  0,  0,  1),   /* 10 SEQ BASS (SLOT 11) */
+    SIXP(30, 20, 40, 0,  59, 25, 30, 0,  80, 120, 2,  26, 90, 0, 60, 1,  1,  1,  1,  0,  0,  0,  1),   /* 11 UNISON LEAD (SLOT 12) */
 };
 /* the arpeggiator a factory sound sets (duo_app.c da_factory_extras): MODE RATE OCT GATE, and the LFO RATE */
 static const uint8_t DUO_ARPX[DUO_NFACTORY][5] = {
@@ -252,12 +257,32 @@ static void hera_block(track_t *t)
 }
 
 /* ----------------------------------------------------------------- voice --- */
-/* Voice state: ph[0] the DCO's phase, ph[1] the sub's flip-flop (bit 0); s[0..3] the VCF's sections (signal x 256), s[4]
- * the envelope (stage << 24 | level Q23: 0 off, 1 attack, 2 decay / sustain, 3 release), s[5] the VCA's level at the
+/* Voice state: ph[0] the DCO's phase, ph[1] the sub's flip-flop (bit 0), ph[2] the envelope's place in its stage (the
+ * attack's phase, Q24; the decay's or release's time on its curve, Q22 of its -20 dB time); s[0..3] the VCF's sections
+ * (signal x 256), s[4] the envelope (stage << 24 | level Q23: 0 off, 1 attack, 2 decay / sustain, 3 release; in the
+ * release the level it started from), s[5] the VCA's level at the
  * last block's end (Q15), s[6] and s[7] the saw's and the pulse's shelves (their low passes, signal). HERA owns its loudness (engine_t.ownenv): the voice ends when the VCA has closed. */
 #define DUO_LVL(sv) ((sv) & 0xFFFFFF)
 #define DUO_STG(sv) ((uint32_t)(sv) >> 24)
 #define HERA_PEAK (1 << 23)
+
+/* the decay's / release's curve (measured: tools/hera_model.py) at u (Q22 of its -20 dB time): the way left, Q24 */
+static uint32_t hera_g(uint32_t u)
+{
+    uint32_t i = u >> 15, f = u & 0x7FFFu;
+    if (u >= HERA_ENVG_END)
+        return 0;
+    return HERA_ENVG[i] - (uint32_t)(((uint64_t)(HERA_ENVG[i] - HERA_ENVG[i + 1]) * f) >> 15);
+}
+
+/* the envelope's level now (Q23) from its state (s[4], ph[2]): in the release s[4] holds the level it started from */
+static int32_t hera_env_now(int32_t sv, uint32_t ph2)
+{
+    int32_t e = DUO_LVL(sv);
+    if (DUO_STG(sv) == 3u)
+        e = (int32_t)(((uint64_t)(uint32_t)e * hera_g(ph2)) >> 24);
+    return e;
+}
 
 static void hera_note_on(track_t *t, voice_t *v)
 {
@@ -273,42 +298,61 @@ static void hera_note_on(track_t *t, voice_t *v)
         if ((duo_eff[tr].ok ? duo_eff[tr].p : duo_cur(tr, t->p[P_E7]))[HR_RES] >= 100u)   /* it will sing: a nudge to start from */
             v->s[0] = (noise32(&hera_nst[tr]) & 0x80000000u) ? 200 * 256 : -200 * 256;
     }
-    v->s[4] = (int32_t)(1u << 24) | DUO_LVL(v->s[4]);   /* the envelope attacks from where it is (the 106's: a retrigger) */
+    /* the envelope attacks from where it is (the 106's: a retrigger): stage 1 and the level, marked (0x80) for hera_env to
+     * find the attack's phase there (ph[2]: the host puts it back after a retrigger's note_on) */
+    v->s[4] = (int32_t)(0x81u << 24) | hera_env_now(v->s[4], v->ph[2]);
 }
 
-/* the envelope, once a block: a straight attack, an exponential decay toward SUSTAIN and release to 0 (the 106's CPU
- * envelope; tools/hera_model.py the times). Level Q23 */
-static int32_t hera_env(int32_t *sv, uint32_t a, uint32_t d, uint32_t su, uint32_t r, int gate)
+/* the envelope, once a block (measured: tools/hera_model.py, tools/hera_env_fit.py): the attack a phase that rises in a
+ * straight line, its level that phase on a curve ((t / T)^1.49); the decay the measured curve over the way from the peak to
+ * SUSTAIN, the release over the way from where it was let go to 0 (the same curve, its own times). Level Q23 */
+static int32_t hera_env(int32_t *sv, uint32_t *ph2, uint32_t a, uint32_t d, uint32_t su, uint32_t r, int gate)
 {
-    uint32_t st = DUO_STG(*sv);
-    int32_t e = DUO_LVL(*sv), sus = (int32_t)((su & 127u) * 66052u);
-    if (!gate && st && st != 3u)
-        st = 3;
+    uint32_t st = DUO_STG(*sv), p = *ph2;
+    int32_t e = DUO_LVL(*sv), sus = (int32_t)((su & 127u) * HERA_SUSK), lv;
+    if (st & 0x80u) {                                 /* a new attack from e: its phase where its curve has that level */
+        uint32_t k = (uint32_t)e >> 15, f = (uint32_t)e & 0x7FFFu;
+        p = k >= 256u ? 1u << 24 : ((uint32_t)HERA_ENVAI[k] << 9) + (uint32_t)(((((int32_t)HERA_ENVAI[k + 1] - (int32_t)HERA_ENVAI[k]) << 9) * (int32_t)f) >> 15);
+        st = 1;
+    }
+    if (!gate && st && st != 3u) {
+        st = 3;                                       /* the release: from here (kept in s[4]), its curve from its start */
+        p = 0;
+    }
     switch (st) {
     case 1:
-        e += (int32_t)(HERA_ENVA[a & 127u] >> 1);
-        if (e >= HERA_PEAK) {
+        p += HERA_ENVA[a & 127u];
+        if (p >= (1u << 24)) {
             e = HERA_PEAK;
             st = 2;
+            p = 0;
+        } else {
+            uint32_t k = p >> 16, f = p & 0xFFFFu;
+            e = (int32_t)((HERA_ENVAP[k] << 8) + ((((int32_t)HERA_ENVAP[k + 1] - (int32_t)HERA_ENVAP[k]) * (int32_t)f) >> 8));
         }
+        lv = e;
         break;
     case 2:
-        e += (int32_t)(((int64_t)(sus - e) * HERA_ENVD[d & 127u]) >> 24);
+        p = p >= HERA_ENVG_END ? HERA_ENVG_END : p + HERA_ENVDU[d & 127u];
+        e = sus + (int32_t)(((int64_t)(HERA_PEAK - sus) * hera_g(p)) >> 24);
+        lv = e;
         break;
     case 3:
-        e -= (int32_t)(((int64_t)e * HERA_ENVD[r & 127u] + ((1 << 24) - 1)) >> 24);
-        if (e < 4096) {                                   /* -66 dB: done */
-            e = 0;
+        p += HERA_ENVRU[r & 127u];
+        lv = (int32_t)(((uint64_t)(uint32_t)e * hera_g(p)) >> 24);
+        if (p >= HERA_ENVG_END || !lv) {                  /* the curve's end (-72 dB): done */
+            e = lv = 0;
             st = 0;
+            p = 0;
         }
         break;
     default:
+        lv = e = 0;
         break;
     }
-    if (e < 0)
-        e = 0;
     *sv = (int32_t)(st << 24) | (e & 0xFFFFFF);
-    return e;
+    *ph2 = p;
+    return lv;
 }
 
 /* the voice ends when its VCA has closed (engine_t.done) */
@@ -344,7 +388,7 @@ static void hera_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     int acc = v->vel >= DUO_ACC_VEL;
     if (n > CTL)
         n = CTL;
-    env = hera_env(&v->s[4], g[HR_A], g[HR_D], g[HR_S], g[HR_R], v->gate);   /* Q23 */
+    env = hera_env(&v->s[4], &v->ph[2], g[HR_A], g[HR_D], g[HR_S], g[HR_R], v->gate);   /* Q23 */
 
     /* the DCO's pitch: RANGE, the LFO's vibrato (squared: +-1 octave at 127), TUNE, the voice's own few cents */
     {

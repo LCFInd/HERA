@@ -602,35 +602,128 @@ int main(int argc, char **argv)
         check(what, fabs(1200 * log2(f1 / (cut_of(74) * pow(2, HERA_RSH[127] / 192.0)))) < 80 && fabs(f2 / f1 - 2) < 0.03 && a1 > 2000 && a90 < 5);
     }
 
-    /* 4. the envelope (VCA ENV, the VCF open): attack to the peak (R 0), release to -60 dB (A 0) */
+    /* 4. the envelope (VCA ENV, the VCF open) against the measurements (tools/hera_model.py ENV_*: DCO-106): the attack's
+     * curve at A 0 / 64 / 127; the decay's and the release's curve at -6 / -20 / -40 dB at 64 (its -20 dB time and the shared
+     * curve: 0.343, 1, 1.720); RELEASE 0; SUSTAIN's level; a retrigger in the release; the old patches' times */
     {
-        static const uint8_t T[3] = {0, 64, 127};
+        static const struct { uint8_t v; double t; } AT[3] = {{0, 0.0016}, {64, 0.3557}, {127, 3.4607}};   /* whole, s */
         for (q = 0; q < 3; q++) {
-            double ta_want = 0.0015 * pow(3.0 / 0.0015, T[q] / 127.0), tr_want = 0.0015 * pow(12.0 / 0.0015, T[q] / 127.0);
-            double ref, ta, tr;
-            uint32_t off = SEC(ta_want + 0.3), len;
+            double T = AT[q].t, ref, t10, t50, t90;
+            uint32_t off = SEC(T + 0.35);
             char what[200];
             base_patch();
-            pv[HR_A] = T[q];
+            pv[HR_A] = AT[q].v;
+            pv[HR_D] = 127;                               /* (the decay to SUSTAIN 127 slow: the peak held after it) */
             setup_own(V_MONO);
             trk_note_on(&trk[0], 69, 100);
             render(ybuf, off);
             ref = rms_of(ybuf, off - SEC(0.1), off);
-            ta = t_reach(ybuf, 0, off, ref, 0.97, 0) / 0.97;    /* (a straight line: 97 % of the way at 97 % of its time) */
-            base_patch();
-            pv[HR_R] = T[q];
-            setup_own(V_MONO);
-            trk_note_on(&trk[0], 69, 100);
-            off = SEC(0.2);
-            len = off + SEC(tr_want + 0.5);
-            render(ybuf, off);
-            trk_note_off(&trk[0], 69);
-            render(ybuf + off, len - off);
-            ref = rms_of(ybuf, off - SEC(0.1), off);
-            tr = t_reach(ybuf, off, len, ref, 0.001, 1);
-            snprintf(what, sizeof what, "ENV A / R %3u: attack %.4f s (%.4f), release to -60 dB %.3f s (%.3f)", T[q], ta, ta_want, tr, tr_want);
-            check(what, ta > 0 && fabs(ta - ta_want) < 0.003 + 0.1 * ta_want && tr > 0 && fabs(tr - tr_want) < 0.003 + 0.1 * tr_want);
+            t10 = t_reach(ybuf, 0, off, ref, 0.1, 0);
+            t50 = t_reach(ybuf, 0, off, ref, 0.5, 0);
+            t90 = t_reach(ybuf, 0, off, ref, 0.9, 0);
+            snprintf(what, sizeof what, "ENV ATTACK %3u: 10 / 50 / 90 %% at %.4f / %.4f / %.4f s (the measured %.4f / %.4f / %.4f)", AT[q].v,
+                     t10, t50, t90, 0.2128 * T, 0.6280 * T, 0.9318 * T);
+            check(what, AT[q].v ? fabs(t10 / (0.2128 * T) - 1) < 0.12 && fabs(t50 / (0.6280 * T) - 1) < 0.06 && fabs(t90 / (0.9318 * T) - 1) < 0.06
+                                : t90 >= 0 && t90 < 0.005);
         }
+    }
+    {
+        static const double LV[3] = {-6, -20, -40}, U[3] = {0.343, 1.0, 1.720};
+        double ref, t[3], worst;
+        uint32_t k, off, len;
+        int w;
+        char what[220];
+        for (w = 0; w < 2; w++) {                         /* 0: DECAY 64 (SUSTAIN 0), 1: RELEASE 64 (let go at 0.3 s) */
+            double T20 = w ? 1.6431 : 1.6906;             /* (the measured, at 50 %: 64 is 50.4 %) */
+            base_patch();
+            if (w)
+                pv[HR_R] = 64;
+            else {
+                pv[HR_D] = 64;
+                pv[HR_S] = 0;
+            }
+            setup_own(V_MONO);
+            trk_note_on(&trk[0], 69, 100);
+            off = w ? SEC(0.3) : SEC(0.01);
+            len = off + SEC(3.6);
+            render(ybuf, off);
+            if (w)
+                trk_note_off(&trk[0], 69);
+            render(ybuf + off, len - off);
+            ref = w ? rms_of(ybuf, off - SEC(0.1), off) : rms_of(ybuf, SEC(0.003), SEC(0.01));
+            for (worst = 0, k = 0; k < 3; k++) {
+                t[k] = t_reach(ybuf, off, len, ref, pow(10, LV[k] / 20), 1) + (w ? 0 : (double)off / FS);   /* (the decay: from the key) */
+                worst = fmax(worst, fabs(t[k] / (U[k] * T20) - 1));
+            }
+            snprintf(what, sizeof what, "ENV %s 64: -6 / -20 / -40 dB at %.3f / %.3f / %.3f s (the measured %.3f / %.3f / %.3f)",
+                     w ? "RELEASE" : "DECAY", t[0], t[1], t[2], U[0] * T20, T20, U[2] * T20);
+            check(what, worst < 0.08);
+        }
+    }
+    {   /* RELEASE 0 (DCO-106's: -20 dB in 46 ms); SUSTAIN 64's level (0.937 x 64 / 127 of the peak) */
+        double ref, t20, hold, pk;
+        char what[200];
+        base_patch();
+        setup_own(V_MONO);
+        trk_note_on(&trk[0], 69, 100);
+        render(ybuf, SEC(0.3));
+        trk_note_off(&trk[0], 69);
+        render(ybuf + SEC(0.3), SEC(0.5));
+        ref = rms_of(ybuf, SEC(0.2), SEC(0.3));
+        t20 = t_reach(ybuf, SEC(0.3), SEC(0.8), ref, 0.1, 1);
+        base_patch();
+        pv[HR_D] = 127;
+        setup_own(V_MONO);
+        trk_note_on(&trk[0], 69, 100);
+        render(ybuf, SEC(0.3));
+        pk = rms_of(ybuf, SEC(0.2), SEC(0.3));
+        base_patch();
+        pv[HR_S] = 64;
+        setup_own(V_MONO);
+        trk_note_on(&trk[0], 69, 100);
+        render(ybuf, SEC(0.5));
+        hold = rms_of(ybuf, SEC(0.4), SEC(0.5));
+        snprintf(what, sizeof what, "ENV RELEASE 0: -20 dB at %.1f ms (the measured 46.0); SUSTAIN 64 at %.3f of the peak (the measured %.3f)",
+                 t20 * 1000, hold / pk, 0.937 * 64 / 127);
+        check(what, fabs(t20 / 0.046 - 1) < 0.15 && fabs(hold / pk - 0.937 * 64 / 127) < 0.01);
+    }
+    {   /* a key struck again in the release: the attack starts where the release is (no jump), and rises */
+        double a0, a1, a2;
+        char what[200];
+        base_patch();
+        pv[HR_A] = 64;
+        pv[HR_R] = 64;
+        setup_own(V_MONO);
+        trk_note_on(&trk[0], 69, 100);
+        render(ybuf, SEC(0.8));
+        trk_note_off(&trk[0], 69);
+        render(ybuf + SEC(0.8), SEC(0.5));
+        trk_note_on(&trk[0], 69, 100);
+        render(ybuf + SEC(1.3), SEC(0.4));
+        a0 = rms_of(ybuf, SEC(1.3) - SEC(0.01), SEC(1.3));
+        a1 = rms_of(ybuf, SEC(1.3), SEC(1.3) + SEC(0.01));
+        a2 = rms_of(ybuf, SEC(1.6), SEC(1.7));
+        snprintf(what, sizeof what, "ENV retrigger in the release: %.0f just before, %.0f just after (%.2f dB), %.0f after 0.3 s", a0, a1,
+                 20 * log10(a1 / a0), a2);
+        check(what, fabs(20 * log10(a1 / a0)) < 1.0 && a2 > 1.3 * a1);
+    }
+    {   /* a sound of format 3 (v0.4.0) keeps its times: ATTACK whole, DECAY and RELEASE to -40 dB */
+        uint8_t a[DP_SIZE];
+        double ta0, ta1, td0, td1;
+        char what[200];
+        memcpy(a, DUO_FACTORY[0], DP_SIZE);
+        a[HR_FMT] = 3;
+        a[HR_A] = 72;
+        a[HR_D] = 80;
+        a[HR_R] = 76;
+        duo_sanitize(a);
+        ta0 = 0.0015 * pow(3.0 / 0.0015, 72 / 127.0);
+        ta1 = (double)(1u << 24) * CTL / ((double)HERA_ENVA[a[HR_A]] * FS);
+        td0 = 0.0015 * pow(12.0 / 0.0015, 80 / 127.0) * 40 / 60;
+        td1 = 1.720 * (double)(1u << 22) * CTL / ((double)HERA_ENVDU[a[HR_D]] * FS);
+        snprintf(what, sizeof what, "old sounds' envelope: ATTACK 72 -> %u (%.3f s, was %.3f), DECAY 80 -> %u (-40 dB %.3f s, was %.3f), RELEASE 76 -> %u, format %u",
+                 a[HR_A], ta1, ta0, a[HR_D], td1, td0, a[HR_R], a[HR_FMT]);
+        check(what, fabs(log(ta1 / ta0)) < 0.15 && fabs(log(td1 / td0)) < 0.15 && a[HR_FMT] == HERA_FMT);
     }
     {   /* GATE: full at once, off at once, the envelope's slow attack ignored */
         double a0, a1, a2;

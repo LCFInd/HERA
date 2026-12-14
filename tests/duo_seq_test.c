@@ -288,9 +288,15 @@ int main(int argc, char **argv)
         trk_all_off(&trk[0]);
         for (i = 0; i < 400u; i++)
             block();
-        int16_t dec = trk[0].p[P_E4];
-        trk[0].p[P_E4] = 88;                            /* (v0.8.1: a filter DECAY of 1 s, so the accent's extra sweep
-                                                         * lasts the measurement, as the old law's mid-dial times did) */
+        uint8_t keep[DP_SIZE], pp[DP_SIZE];
+        int16_t slot = trk[0].p[P_E7];
+        memcpy(keep, duo_cur(0, DUO_OWN), DP_SIZE);
+        memcpy(pp, duo_cur(0, slot), DP_SIZE);
+        pp[HR_D] = 57;                                  /* (HERA v0.5.0: the sound with a DECAY of about 1 s to -20 dB and */
+        pp[HR_FREQ] = 32;                               /* FREQ low (50 Hz), as the track's own patch, so the accent's
+                                                         * extra sweep lasts the measurement and shows) */
+        duo_set_patch(0, pp);
+        trk[0].p[P_E7] = DUO_OWN;
         trk_note_on(&trk[0], 48, 100);
         measure(300, &r0, &b0);
         trk_note_off(&trk[0], 48);
@@ -302,7 +308,8 @@ int main(int argc, char **argv)
         for (i = 0; i < 2000u; i++)
             block();
         printf("   rms %.0f -> %.0f (x%.2f), brightness %.3f -> %.3f\n", r0, r1, r1 / r0, b0, b1);
-        trk[0].p[P_E4] = dec;
+        duo_set_patch(0, keep);
+        trk[0].p[P_E7] = slot;
         sq_check("ACCENT (velocity 127): louder (x1.2 or more) and brighter than at 100", r1 > r0 * 1.2 && b1 > b0 * 1.05);
     }
 

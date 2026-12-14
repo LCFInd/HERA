@@ -10,9 +10,14 @@ give the ranges of the panel: ENV ATTACK 1.5 ms .. 3 s, DECAY and RELEASE 1.5 ms
 switch (0 1 2 3) and the chorus OFF / I / II. Everything else here is an ESTIMATE, to be measured on a real Juno-106 and
 corrected (as DUO's chip models are, tools/duo_filter.py):
 
-  * the sliders' laws: the times exponential in the slider (1.5 ms at 0, the spec's top at 127); a decay / release time
-    is the fall to -60 dB (time constant t / ln 1000), the attack a straight line to the peak (the 106's envelope is made
-    by its CPU: linear attack, exponential decay and release);
+  * the envelope is MEASURED (v0.5.0, tools/hera_env_fit.py: a C6 saw through DCO-106, each slider at 0 25 50 75 100 %):
+    the attack's whole time 1.6 ms, 34 ms, 356 ms, 1.37 s, 3.46 s, its curve (t / T)^1.49 (the 10 / 50 / 90 % points at
+    every setting); the decay's and the release's time to -20 dB (2.5 ms and 46 ms at 0, then the same for both: 0.15,
+    1.67, 6.4, 16.3 s) and one curve for both at every setting, steeper as it falls (-6 / -20 / -40 / -60 dB at 0.343 /
+    1 / 1.72 / 2.24 of that time; it ends at -72 dB), run over the way from the peak to SUSTAIN (the SUSTAIN recording:
+    the whole curve over the gap, not part of it) and from the level let go to 0; SUSTAIN linear, 0.937 of the peak at
+    127; each time law joined by a monotone cubic on a log scale. (v0.1 .. v0.4: exponential laws, 1.5 ms .. 3 s and
+    .. 12 s to -60 dB, a straight attack: patch format 4's migration keeps an old sound's times, HERA_A_V3 ..);
   * the VCF: KYBD at 127 tracks the keys 1:1 from middle C;
     ENV at 127 sweeps +8 octaves, LFO at 127 +-3 octaves; RESONANCE at 100 %: k 4.25 (it sings there; where between 75
     and 100 % it starts is a guess: the curve below crosses 4 near 93 %);
@@ -54,9 +59,19 @@ HERE = pathlib.Path(__file__).resolve().parent
 FS = 44100.0
 CTL = 32                                   # samples a control block (the envelope runs once a block)
 
-T_MIN = 0.0015                             # every envelope segment at 0
-T_ATT_MAX, T_DR_MAX = 3.0, 12.0            # the spec's tops: ATTACK, DECAY / RELEASE
-DB_FALL = 60.0                             # a decay / release time: the fall to -60 dB
+T_MIN_OLD, T_ATT_MAX_OLD, T_DR_MAX_OLD = 0.0015, 3.0, 12.0   # v0.1 .. v0.4's envelope (patch format 3): format 4's migration
+DB_FALL = 60.0                             # a decay / release time, shown: its fall to -60 dB
+# the envelope, MEASURED (tools/hera_env_fit.py): ATTACK's whole time and curve, DECAY's and RELEASE's time to -20 dB and
+# their shared curve, SUSTAIN's top
+ENV_ATT_MS = ((0.00, 1.6), (0.25, 33.8), (0.50, 355.7), (0.75, 1367.7), (1.00, 3460.7))
+ENV_ATT_POW = 1.49
+ENV_DEC20_MS = ((0.00, 2.5), (0.25, 155.6), (0.50, 1690.6), (0.75, 6469.7), (1.00, 16585.0))
+ENV_REL20_MS = ((0.00, 46.0), (0.25, 152.7), (0.50, 1643.1), (0.75, 6339.4), (1.00, 16103.6))
+ENV_CURVE = ((0, 0.000), (-4, 0.238), (-8, 0.446), (-12, 0.643), (-16, 0.827), (-20, 1.000), (-24, 1.163), (-28, 1.316),
+             (-32, 1.460), (-36, 1.595), (-40, 1.720), (-44, 1.839), (-48, 1.949), (-52, 2.053), (-56, 2.149), (-60, 2.239),
+             (-64, 2.324), (-68, 2.403), (-72, 2.478))   # (dB re the way, time / the -20 dB time)
+ENV_SUS_TOP = 0.937                        # SUSTAIN at 127 re the peak (linear below)
+ENV_U_STEP, ENV_G_N = 1 / 128.0, 320      # the curve's table: its time in 1/128 of its -20 dB time (to 2.5: it ends at -72 dB)
 VCF_FREQ_HZ = ((0.00, 25.7), (0.25, 50.5), (0.50, 774.9), (0.75, 5285.9), (1.00, 21814.6))   # tools/hera_vcf_fit.py
 CUT_OLD_LO_HZ, CUT_OLD_OCT = 20.0, 10.0    # v0.1 .. v0.2's law (20 Hz x 2^(10 v / 127)): the factory sounds' FREQ were set on it
 KBD_NOTE0 = 60                             # KYBD's reference: middle C
@@ -81,15 +96,58 @@ DCO_DB_OCT = -0.94                         # the DCO's level an octave up (0 dB 
 DCO_LVL_NOTES = (24, 84)                   # .. measured C1 .. C5, held outside this
 DCO_PW0, DCO_PW_SPAN = 0.5084, 0.48        # PWM 0: the pulse's high share; PWM 127: that less the span
 HERA_SAW_PEAK = 0.5                        # HERA's saw before the measured DCO (its RMS is kept)
-ENV_W0, ENV_W1 = 6, 56                     # the CONTOUR graph: a segment's width at T_MIN and at T_DR_MAX (pixels, log time)
+ENV_W0, ENV_W1 = 6, 56                     # the CONTOUR graph: a segment's width at the shortest and the longest time (pixels, log time)
 
 
-def t_att(v):
-    return T_MIN * (T_ATT_MAX / T_MIN) ** (v / 127.0)
+def t_att_old(v):
+    return T_MIN_OLD * (T_ATT_MAX_OLD / T_MIN_OLD) ** (v / 127.0)
 
 
-def t_dr(v):
-    return T_MIN * (T_DR_MAX / T_MIN) ** (v / 127.0)
+def t_dr_old(v):                           # (to -60 dB, an exponential)
+    return T_MIN_OLD * (T_DR_MAX_OLD / T_MIN_OLD) ** (v / 127.0)
+
+
+def log_pchip(pts, v):                     # a measured time law: the points joined on a log scale
+    return 2.0 ** pchip([p[0] for p in pts], [math.log2(p[1] / 1000.0) for p in pts], v / 127.0)
+
+
+def t_att(v):                              # ATTACK 0..127 -> its whole time, s
+    return log_pchip(ENV_ATT_MS, v)
+
+
+def t_dec20(v):                            # DECAY 0..127 -> its time to -20 dB, s
+    return log_pchip(ENV_DEC20_MS, v)
+
+
+def t_rel20(v):
+    return log_pchip(ENV_REL20_MS, v)
+
+
+def env_u(db):                             # the decay's / release's curve: its time at a level, re its -20 dB time
+    return pchip([-p[0] for p in ENV_CURVE], [p[1] for p in ENV_CURVE], -db)
+
+
+def env_db_at(u):                          # .. and back: its level at a time
+    lo, hi = 0.0, 72.0
+    for _ in range(50):
+        mid = (lo + hi) / 2
+        if env_u(-mid) < u:
+            lo = mid
+        else:
+            hi = mid
+    return -lo
+
+
+def t_dr(v):                               # (shown) DECAY 0..127 -> its time to -60 dB
+    return env_u(-60) * t_dec20(v)
+
+
+def t_r60(v):
+    return env_u(-60) * t_rel20(v)
+
+
+def remap_env(old_t, new_t):               # format 3 -> 4: the slider with the nearest time (log)
+    return [min(range(128), key=lambda v: abs(math.log(new_t(v) / old_t(vo)))) for vo in range(128)]
 
 
 def pchip(xs, ys, x):                      # a monotone cubic through (xs, ys) (Fritsch-Carlson)
@@ -257,10 +315,27 @@ def emit(path):
     arr("HERA_RSH", "int16_t", [round(res_shift(v) * 16 / 100) for v in range(128)], 12,
         "/* .. and the cutoff's rise with it, MIDI x 16 (measured: the peak moves up, %.0f cents at 127) */" % res_shift(127))
     arr("HERA_ENVA", "uint32_t", [max(1, round((1 << 24) * CTL / (t_att(v) * FS))) for v in range(128)], 8,
-        "/* ATTACK 0..127 -> the rise a block, Q24 of the peak (a straight line: %.1f ms .. %.1f s) */" % (t_att(0) * 1000, t_att(127)))
-    arr("HERA_ENVD", "uint32_t", [max(1, round((1 << 24) * (1 - math.exp(-CTL * math.log(10 ** (DB_FALL / 20)) / (t_dr(v) * FS)))))
-                                 for v in range(128)], 8,
-        "/* DECAY / RELEASE 0..127 -> the share of the way a block, Q24 (-%.0f dB in %.1f ms .. %.1f s) */" % (DB_FALL, t_dr(0) * 1000, t_dr(127)))
+        "/* ATTACK 0..127 -> its phase's rise a block, Q24 (the whole attack: %.1f ms .. %.2f s) */" % (t_att(0) * 1000, t_att(127)))
+    arr("HERA_ENVAP", "uint16_t", [round(32768 * (k / 256.0) ** ENV_ATT_POW) for k in range(257)], 16,
+        "/* .. its curve: the phase (k / 256) -> the level, Q15 ((k / 256)^%.2f) */" % ENV_ATT_POW)
+    arr("HERA_ENVAI", "uint16_t", [round(32768 * (k / 256.0) ** (1 / ENV_ATT_POW)) for k in range(257)], 16,
+        "/* .. and back: a level (k / 256) -> its phase, Q15 (a retrigger's attack starts there) */")
+    arr("HERA_ENVDU", "uint32_t", [round((1 << 22) * CTL / (t_dec20(v) * FS)) for v in range(128)], 8,
+        "/* DECAY 0..127 -> the curve's time a block, Q22 of its -20 dB time (%.1f ms .. %.1f s to -20 dB) */" % (t_dec20(0) * 1000, t_dec20(127)))
+    arr("HERA_ENVRU", "uint32_t", [round((1 << 22) * CTL / (t_rel20(v) * FS)) for v in range(128)], 8,
+        "/* RELEASE 0..127 -> the same (%.1f ms .. %.1f s to -20 dB) */" % (t_rel20(0) * 1000, t_rel20(127)))
+    u_end = env_u(-72)
+    arr("HERA_ENVG", "uint32_t", [round((1 << 24) * 10 ** (env_db_at(i * ENV_U_STEP) / 20)) if i * ENV_U_STEP < u_end else 0
+                                  for i in range(ENV_G_N + 1)], 8,
+        "/* the decay's / release's curve (measured): at i / 128 of its -20 dB time, the way left, Q24 (0 from %.3f: -72 dB) */" % u_end)
+    L.append("#define HERA_ENVG_END %du        /* .. where it ends (Q22 of its -20 dB time) */" % round(u_end * (1 << 22)))
+    L.append("#define HERA_ENVU60 %du          /* .. where it is -%.0f dB (the CONTOUR graph's segment ends there) */" % (round(env_u(-DB_FALL) * (1 << 22)), DB_FALL))
+    arr("HERA_A_V3", "uint8_t", remap_env(t_att_old, t_att), 16,
+        "/* a patch of format 3 or older: ATTACK -> the one with its whole time */")
+    arr("HERA_D_V3", "uint8_t", remap_env(lambda v: t_dr_old(v) * 40 / 60, lambda v: env_u(-40) * t_dec20(v)), 16,
+        "/* .. DECAY -> the one with its time to -40 dB */")
+    arr("HERA_R_V3", "uint8_t", remap_env(lambda v: t_dr_old(v) * 40 / 60, lambda v: env_u(-40) * t_rel20(v)), 16,
+        "/* .. RELEASE -> the same */")
     arr("HERA_LFOD", "uint16_t", [32767 if v == 0 else max(1, round(32767 * CTL / (LFOD_MAX * (v / 127.0) ** 2 * FS)))
                                  for v in range(128)], 12,
         "/* LFO DELAY 0..127 -> the fade-in's rise a block, Q15 (0 .. %.0f s) */" % LFOD_MAX)
@@ -268,15 +343,20 @@ def emit(path):
         "/* VCA LEVEL 0..127 -> gain, Q12 (%.0f dB .. +%.0f dB) */" % (VCA_DB0, VCA_DB1))
 
     # the CONTOUR graph (duo_app.c da_contour): times, widths on a log scale, the shapes
-    ms4 = [[round(t_att(v) * 4000) for v in range(128)], [round(t_dr(v) * 4000) for v in range(128)]]
-    lw = lambda t: ENV_W0 + (ENV_W1 - ENV_W0) * math.log(t / T_MIN) / math.log(T_DR_MAX / T_MIN)
-    w = [[round(lw(t_att(v))) for v in range(128)], [round(lw(t_dr(v))) for v in range(128)]]
-    arr2("HERA_ENVMS4", "__attribute__((unused)) uint32_t", ms4, 8, "/* the CONTOUR: [ATTACK, DECAY / RELEASE][0..127] -> its time, ms x 4 */")
+    ms4 = [[round(t_att(v) * 4000) for v in range(128)], [round(t_dr(v) * 4000) for v in range(128)],
+           [round(t_r60(v) * 4000) for v in range(128)]]
+    t_lo, t_hi = min(t_att(0), t_dr(0), t_r60(0)), max(t_att(127), t_dr(127), t_r60(127))
+    lw = lambda t: ENV_W0 + (ENV_W1 - ENV_W0) * math.log(t / t_lo) / math.log(t_hi / t_lo)
+    w = [[round(lw(t_att(v))) for v in range(128)], [round(lw(t_dr(v))) for v in range(128)], [round(lw(t_r60(v))) for v in range(128)]]
+    arr2("HERA_ENVMS4", "__attribute__((unused)) uint32_t", ms4, 8,
+         "/* the CONTOUR: [ATTACK, DECAY, RELEASE][0..127] -> its time, ms x 4 (the attack whole, the others to -60 dB) */")
     arr2("HERA_ENVW", "__attribute__((unused)) uint8_t", w, 16, "/* .. its width, pixels, on a log time scale */")
-    arr("HERA_ENVSA", "__attribute__((unused)) int16_t", [round(4096 * i / 16) for i in range(17)], 17,
-        "/* .. the attack's shape: 17 points, Q12 of the peak (a straight line) */")
-    arr("HERA_ENVSD", "__attribute__((unused)) int16_t", [round(4096 * 10 ** (-DB_FALL / 20 * i / 16)) for i in range(17)], 17,
-        "/* .. the decay's / release's: 17 points, Q12 of the way left (-%.0f dB at its end) */" % DB_FALL)
+    arr("HERA_ENVSA", "__attribute__((unused)) int16_t", [round(4096 * (i / 16) ** ENV_ATT_POW) for i in range(17)], 17,
+        "/* .. the attack's shape: 17 points, Q12 of the peak ((t / T)^%.2f) */" % ENV_ATT_POW)
+    arr("HERA_ENVSD", "__attribute__((unused)) int16_t", [round(4096 * 10 ** (env_db_at(env_u(-DB_FALL) * i / 16) / 20)) for i in range(17)], 17,
+        "/* .. the decay's / release's: 17 points to -%.0f dB, Q12 of the way left (the measured curve) */" % DB_FALL)
+    L.append("#define HERA_SUSK %d               /* SUSTAIN 0..127 -> its level, Q23, a step (%.3f of the peak at 127) */"
+             % (round(ENV_SUS_TOP * (1 << 23) / 127), ENV_SUS_TOP))
 
     rows = []
     for rv in list(range(0, 121, 8)) + [127]:

@@ -266,32 +266,21 @@ static void da_ms(char *b, uint32_t q)
         fmt_int(b, (int32_t)((q + 2000u) / 4000u));                  /* from 10 s: whole seconds */
     str_cpy(b + str_len(b), q < 4000u ? "ms" : "s", 3);
 }
-/* (DUO v0.5.3) the ENV page's playhead: where the newest sounding voice is on the envelope the page draws: its level and stage
- * read back to a time on the drawn segment through the curves that draw it (HERA_ENVSA, HERA_ENVSD: Q12 of the way left). The
- * decay done, it rests in the SUSTAIN hold while the key is down. 0: no voice sounds. *x the line, *y the level (the dot) */
+/* (DUO v0.5.3) the ENV page's playhead: where the newest sounding voice is on the envelope the page draws: its stage and its
+ * place in it (eng_hera.c: ph[2], the attack's phase or the decay's / release's time on its curve) on the drawn segment. The
+ * decay done (-60 dB, where its segment ends), it rests in the SUSTAIN hold while the key is down. 0: no voice sounds. *x the
+ * line, *y the level (the dot) */
 /* (v0.6.1) the graphs (FILT's response, the CONTOURs): their box's top and height, the curve's baseline and its height */
 #define DA_GT 124
 #define DA_GH 70
 #define DA_GY0 (DA_GT + DA_GH - 4)
 #define DA_GA (DA_GH - 10)
-static int32_t da_env_frac(const int16_t *tab, int32_t lv, int down)   /* where tab (17 points) reaches lv: 0 .. 4096 */
-{
-    int32_t i;
-    for (i = 1; i <= 16; i++) {
-        int32_t a = tab[i - 1], b = tab[i];
-        if (down ? lv >= b : lv <= b) {
-            int32_t f = a != b ? (lv - a) * 256 / (b - a) : 256;
-            return ((i - 1) * 256 + clamp(f, 0, 256)) * 4096 / (16 * 256);
-        }
-    }
-    return 4096;
-}
 static int da_env_pos(uint32_t pg, int32_t *x, int32_t *y)
 {
     const track_t *t = TSEL;
     uint32_t a = pnl_byte(HR_A) & 127u, d = pnl_byte(HR_D) & 127u, su = pnl_byte(HR_S) & 127u, r = pnl_byte(HR_R) & 127u, k, st,
-             best = NVOICE;
-    int32_t sv, L, s4 = (int32_t)su * 4096 / 127, xd, xs, xr, rem;
+             best = NVOICE, ph2;
+    int32_t sv, L, s4 = 0, xd, xs, xr, rem = 0;
     (void)pg;
     for (k = 0; k < NVOICE; k++)                          /* the newest voice that sounds */
         if (t->v[k].active && (best == NVOICE || t->v[k].age > t->v[best].age))
@@ -299,33 +288,32 @@ static int da_env_pos(uint32_t pg, int32_t *x, int32_t *y)
     if (best == NVOICE)
         return 0;
     sv = t->v[best].s[4];                                 /* (eng_hera.c: the envelope) */
-    st = DUO_STG(sv);
-    L = clamp((int32_t)(DUO_LVL(sv) >> 11), 0, 4096);
+    ph2 = t->v[best].ph[2];
+    st = DUO_STG(sv) & 0x7Fu;
+    L = clamp(hera_env_now(sv, ph2) >> 11, 0, 4096);
     if (!st)
         return 0;
     xd = 19 + HERA_ENVW[0][a];
     xs = xd + HERA_ENVW[1][d];
     xr = xs + 30;
-    if (st == 1u) {                                       /* ATTACK */
-        *x = 19 + HERA_ENVW[0][a] * da_env_frac(HERA_ENVSA, L, 0) / 4096;
-    } else if (st == 2u) {                                /* DECAY, then the SUSTAIN hold */
-        rem = s4 < 4096 ? (L - s4) * 4096 / (4096 - s4) : 0;
-        *x = rem > HERA_ENVSD[16] ? xd + HERA_ENVW[1][d] * da_env_frac(HERA_ENVSD, rem, 1) / 4096 : xs + 15;
-    } else {                                              /* RELEASE */
-        int32_t ref = s4 > 0 ? s4 : 4096;
-        rem = L * 4096 / ref;
-        *x = rem >= 4096 ? xr : rem <= HERA_ENVSD[16] ? xr + HERA_ENVW[1][r] : xr + HERA_ENVW[1][r] * da_env_frac(HERA_ENVSD, rem, 1) / 4096;
-    }
+    if (st == 1u)                                         /* ATTACK: its phase */
+        *x = 19 + (int32_t)(((uint64_t)HERA_ENVW[0][a] * (DUO_STG(sv) & 0x80u ? 0u : ph2)) >> 24);
+    else if (st == 2u)                                    /* DECAY, then the SUSTAIN hold */
+        *x = ph2 < HERA_ENVU60 ? xd + (int32_t)((uint64_t)HERA_ENVW[1][d] * ph2 / HERA_ENVU60) : xs + 15;
+    else                                                  /* RELEASE */
+        *x = xr + (int32_t)((uint64_t)HERA_ENVW[2][r] * (ph2 < HERA_ENVU60 ? ph2 : HERA_ENVU60) / HERA_ENVU60);
+    (void)s4;
+    (void)rem;
     *y = DA_GY0 - DA_GA * L / 4096;
     return 1;
 }
 
-/* the ENV page's CONTOUR (HERA: the 106's one envelope, eng_hera.c hera_env): a straight attack, the decay toward SUSTAIN and
- * the release to 0 exponential (-60 dB at their ends), each as wide as its time on a log scale (HERA_ENVW); the playhead */
+/* the ENV page's CONTOUR (HERA: the 106's one envelope, eng_hera.c hera_env): the attack's curve, the decay toward SUSTAIN and
+ * the release to 0 on the measured curve (to -60 dB), each as wide as its time on a log scale (HERA_ENVW); the playhead */
 static void da_contour(uint32_t pg)
 {
     uint32_t a = pnl_byte(HR_A) & 127u, d = pnl_byte(HR_D) & 127u, su = pnl_byte(HR_S) & 127u, r = pnl_byte(HR_R) & 127u;
-    int32_t x0 = 19, y0 = DA_GY0, h = DA_GA, x = x0, px = x0, py = y0, i, w, lv, s4 = (int32_t)su * 4096 / 127;
+    int32_t x0 = 19, y0 = DA_GY0, h = DA_GA, x = x0, px = x0, py = y0, i, w, lv, s4 = (int32_t)((su * HERA_SUSK) >> 11);
     char b[48], v[12];
     for (i = 1; i <= 16; i++) {                             /* ATTACK: 0 -> the peak */
         w = HERA_ENVW[0][a];
@@ -348,7 +336,7 @@ static void da_contour(uint32_t pg)
     py = y0 - h * s4 / 4096;
     x += 30;
     for (i = 1; i <= 16; i++) {                             /* RELEASE: SUSTAIN -> 0 */
-        w = HERA_ENVW[1][r];
+        w = HERA_ENVW[2][r];
         lv = (int32_t)(((int64_t)s4 * HERA_ENVSD[i]) >> 12);
         cv_line_t(px, py, x + w * i / 16, y0 - h * lv / 4096, DA_OR, 2);
         px = x + w * i / 16;
@@ -373,7 +361,7 @@ static void da_contour(uint32_t pg)
     fmt_int(v, (int32_t)(su * 100u + 63u) / 127);
     str_cpy(b + str_len(b), v, 12);
     str_cpy(b + str_len(b), "%  R ", 6);
-    da_ms(v, HERA_ENVMS4[1][r]);
+    da_ms(v, HERA_ENVMS4[2][r]);
     str_cpy(b + str_len(b), v, 12);
     da_ltext(18, 198, &AF_X, b, DA_MU);
 }
@@ -1685,7 +1673,7 @@ static uint32_t da_sound_keys(void)
  * oscilloscope, v0.3.5: da_scope) and ABOUT (the splash with the version).
  * SELECT picks a line, ALGORITHM changes it (or opens MIDI CC / ABOUT); GLO goes back, then closes. The settings are
  * kept in the flash settings record (favorites.factory rows 7 and 8: no engine of this firmware uses them). */
-#define DUO_VERSION "v0.4.0"                     /* HERA's (the name kept from DUO: the emulator and the installer read it) */
+#define DUO_VERSION "v0.5.0"                     /* HERA's (the name kept from DUO: the emulator and the installer read it) */
 /* the controls a CC can reach: every knob and switch of the pages (a control on two pages once), four of the FX pop-ups'
  * settings, then the ARP pop-up's six lines. Page and place in PNL_PAGE, and the CC each answers to out of the box: the
  * usual ones where there is one (5 glide time, 7 volume, 71 resonance, 72 release, 73 attack, 74 cutoff, 75 decay,
