@@ -19,7 +19,7 @@ NOTE = '''<div class="note" id="howto">
   (one DCO a voice with SAW, PULSE, SUB and NOISE, the IR3109 four-pole VCF, one envelope, the VCA, the HPF and the chorus I / II).
   Its numbers are Roland's published ranges, the DCO, the filter and the envelope measured from a Juno-106 emulation, and estimates
   still to be measured on a real 106.
-  {start} it starts on <b>H1 BRASS</b>. Turn the <b>PRESETS</b> knob for H2 STRINGS, H3 SUB BASS, H4 PWM PAD, H5 ORGAN,
+  {start} it starts on <b>H1 INIT</b> (a blank sound). Turn the <b>PRESETS</b> knob for H2 STRINGS, H3 SUB BASS, H4 PWM PAD, H5 ORGAN,
   H6 PLUCK, H7 WHISTLE, H8 WIND, <b>H9 POLY ARP</b> (hold a chord), H10 BASS, <b>H11 SEQ BASS</b> (press <span class="k">PLAY</span>:
   its line; play a key to transpose it) and <b>H12 UNISON LEAD</b> (every voice on one key), then your saved sounds.
   The page buttons: <span class="k">LFO</span> CTRL ↔ LFO, <span class="k">SCL</span> DCO ↔ HPF / VCA / CHORUS, <span class="k">EDIT</span> VCF,

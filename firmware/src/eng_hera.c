@@ -152,7 +152,7 @@ static __attribute__((unused)) void hera_from_106(const uint8_t *j, uint8_t *v, 
      0, 64, 64, HERA_FMT}
 static const uint8_t DUO_FACTORY[DUO_NFACTORY][DP_SIZE] = {
     /*   dly dlfo pwm noi frq res env flfo kyb vca  A   D   S   R  sub rng pls saw cho pwmm vcam envp hpf */
-    SIXP(0,  0,  0,  0,  54, 16, 58, 0,  80, 100, 4,  20, 70, 0, 0,  1,  0,  1,  1,  0,  0,  0,  1),    /* 0 BRASS */
+    SIXP(0,  0,  0,  0, 127,  0,  0, 0,   0, 106, 0,  0, 127, 0, 0,  1,  0,  1,  0,  0,  0,  0,  1),    /* 0 INIT: SAW 8', open, S only */
     SIXP(70, 12, 60, 0, 66, 7, 0, 0, 60, 106, 46, 33, 110, 28, 0, 1, 1, 1, 2, 0, 0, 0, 2),    /* 1 STRINGS */
     SIXP(0, 0, 40, 0, 40, 37, 52, 0, 40, 122, 0, 15, 30, 0, 110, 0, 1, 0, 0, 1, 0, 0, 1),   /* 2 SUB BASS */
     SIXP(40, 0, 80, 0, 61, 10, 10, 0, 60, 88, 30, 33, 110, 17, 30, 1, 1, 0, 1, 0, 0, 0, 1),   /* 3 PWM PAD */
@@ -172,7 +172,7 @@ static const uint8_t DUO_ARPX[DUO_NFACTORY][5] = {
 };
 /* the PRESETS browser's names; E7 = SLOT; the loudness and the filter are the patch's (the envelope, the VCF) */
 static const preset_t DUO_PRESETS[DUO_NFACTORY] = {
-    {"BRASS", {0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 127, 0}, 0, 0, FX(0, 0, 10, 30), PAT(0)},
+    {"INIT", {0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 127, 0}, 0, 1, FX(0, 0, 0, 0), PAT(0)},   /* (a blank start: MONO, no FX) */
     {"STRINGS", {0, 0, 0, 0, 0, 0, 0, 1}, {0, 0, 127, 0}, 0, 0, FX(0, 0, 0, 45), PAT(0)},
     {"SUB BASS", {0, 0, 0, 0, 0, 0, 0, 2}, {0, 0, 127, 0}, 0, 1, FX(0, 0, 0, 5), PAT(2)},
     {"PWM PAD", {0, 0, 0, 0, 0, 0, 0, 3}, {0, 0, 127, 0}, 0, 0, FX(0, 0, 20, 50), PAT(0)},

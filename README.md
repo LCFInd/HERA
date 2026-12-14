@@ -25,8 +25,9 @@ DCO a voice, the IR3109 four-pole filter, one envelope, a VCA, the global high p
   Its RATE is the track's LFO RATE, so CLOCK LFO still clocks the arpeggiator and the sequencer, as in DUO.
 - **HPF**: 0 (bass boost), 1 (flat), 2, 3 (high pass), on the voices' sum.
 - **CHORUS**: OFF, I, II: a BBD line, the two sides on opposite phases of a triangle (stereo).
-- **Twelve factory sounds** (H1 to H12: BRASS, STRINGS, SUB BASS, PWM PAD, ORGAN, PLUCK, WHISTLE, WIND, POLY ARP, BASS,
-  SEQ BASS, UNISON LEAD; original sounds, not Roland's), and 32 slots to SAVE your own.
+- **Twelve factory sounds** (H1 to H12: INIT, a blank sound to start from (one saw, the filter open, SUSTAIN only, MONO,
+  no chorus or effects), then STRINGS, SUB BASS, PWM PAD, ORGAN, PLUCK, WHISTLE, WIND, POLY ARP, BASS, SEQ BASS, UNISON
+  LEAD; original sounds, not Roland's), and 32 slots to SAVE your own.
 - **Screens drawn as the 106's panel**: faders for every variable control but VOLUME and PORTA (knobs), buttons with red LEDs
   for every switch, in the 106's cream, blue and orange.
 - From DUO: four tracks, the 16-step sequencer with accent, slide and ratchet, SONG, PROJECTS, the arpeggiator, the
@@ -39,7 +40,7 @@ each number and where it comes from. Nothing here has run on a real FM-1 yet.
 
 ## Try it
 
-Open `extras/emulator/HERA.html` in Chrome (straight from the disk) and click once. It starts on H1 BRASS; turn
+Open `extras/emulator/HERA.html` in Chrome (straight from the disk) and click once. It starts on H1 INIT; turn
 **PRESETS** for H2 to H12 and your saved sounds.
 
 ## Where to start
